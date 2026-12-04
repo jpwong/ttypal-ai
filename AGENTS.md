@@ -52,6 +52,7 @@ Every feature change MUST include a documentation scan:
 ## Documentation Index
 
 - @docs/architecture.md — project structure, design decisions, known issues
+- @docs/remote-serial-design.md — 远程串口设计（Go bridge + Python relay/client）
 - @docs/test-cases.md — automated test case descriptions
 - @docs/manual-test-cases.md — real machine test cases for regression
 - @docs/zmodem-bench.md — ZMODEM performance report
