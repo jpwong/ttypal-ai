@@ -13,8 +13,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/platform"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/serial"
+	"github.com/jpwong/ttypal-ai/go/internal/platform"
+	"github.com/jpwong/ttypal-ai/go/internal/serial"
 )
 
 func main() {

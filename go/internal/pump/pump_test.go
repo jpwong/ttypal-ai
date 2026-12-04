@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/ringbuf"
+	"github.com/jpwong/ttypal-ai/go/internal/ringbuf"
 )
 
 type readResult struct {

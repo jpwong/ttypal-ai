@@ -11,8 +11,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/protocol"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/serial"
+	"github.com/jpwong/ttypal-ai/go/internal/protocol"
+	"github.com/jpwong/ttypal-ai/go/internal/serial"
 )
 
 // TokenEnv is the environment variable that overrides relay.token.

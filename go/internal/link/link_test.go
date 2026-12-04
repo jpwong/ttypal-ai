@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/protocol"
+	"github.com/jpwong/ttypal-ai/go/internal/protocol"
 )
 
 // pipeDialer hands one end of net.Pipe to the client and runs serve on the

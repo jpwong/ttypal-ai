@@ -1,8 +1,9 @@
-# ttypal-bridge (Go)
+# ttypal Go components
 
-Windows-side remote serial bridge for the `remote-serial` plan. It opens a COM
-port, keeps a bounded RX history and connects **outbound** to a relay, so the
-tester PC needs no inbound ports.
+Unified Go binary for remote serial: `ttypal bridge` exposes a local serial
+port, `ttypal client` attaches to a remote device, `ttypal relay` runs the
+relay (Linux only). The bridge opens the port and connects **outbound** to a
+relay, so the tester PC needs no inbound ports.
 
 Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
 
@@ -18,26 +19,28 @@ Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
 | `serialprobe` hardware diagnostic (`cmd/serialprobe`) | implemented |
 | Relay link: TLS dial, HELLO, heartbeat, reconnect (`internal/link`) | implemented + fake-relay unit tests |
 | Runtime: config, replay, live stream, TX, STATUS (`internal/config`, `internal/bridge`) | implemented + unit tests |
-| Serial open/read/write, reconnect | pending (M0 spike) |
-| TLS link, HELLO/heartbeat, relay loop | pending (M1) |
-| Config (TOML), logging, single instance | pending |
+| Unified binary `ttypal bridge|client|relay` (`cmd/ttypal`) | bridge wired; relay/client stubs |
+| Go relay (`internal/relay`) | pending (P1, Linux only) |
+| Headless/TUI client (`internal/client`, `internal/tui`) | pending (P2/P4) |
 
 ## Build and test
 
 ```sh
-cd bridge-go
+cd go
 go test ./...
 go vet ./...
-go build -o dist/ttypal-bridge.exe ./cmd/ttypal-bridge
+go build -o dist/ttypal.exe ./cmd/ttypal
+go build -o dist/ttypal-bridge.exe ./cmd/ttypal-bridge   # legacy alias
 ```
 
 Cross-compile the Windows binary from Linux:
 
 ```sh
-cd bridge-go
+cd go
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
-  go build -trimpath -ldflags "-s -w -X main.version=0.1.0" \
-  -o dist/ttypal-bridge.exe ./cmd/ttypal-bridge
+  go build -trimpath \
+  -ldflags "-s -w -X github.com/jpwong/ttypal-ai/go/internal/version.Version=0.1.0" \
+  -o dist/ttypal.exe ./cmd/ttypal
 ```
 
 ## Run
@@ -45,7 +48,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
 ```powershell
 copy ttypal-bridge.toml.example bridge.toml   # fill relay.url / token / device_id
 $env:TTYPAL_BRIDGE_TOKEN = "..."              # preferred over a plaintext token
-.\dist\ttypal-bridge.exe --config bridge.toml --port COM5 --baud 1500000
+.\dist\ttypal.exe bridge --config bridge.toml --port COM5 --baud 1500000
 ```
 
 Lookup order: `--config`, then `ttypal-bridge.toml` next to the exe, then

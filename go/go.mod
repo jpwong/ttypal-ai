@@ -1,4 +1,4 @@
-module github.com/jpwong/ttypal-ai/bridge-go
+module github.com/jpwong/ttypal-ai/go
 
 go 1.22
 

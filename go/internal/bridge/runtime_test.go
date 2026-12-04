@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/config"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/link"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/protocol"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/pump"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/ringbuf"
+	"github.com/jpwong/ttypal-ai/go/internal/config"
+	"github.com/jpwong/ttypal-ai/go/internal/link"
+	"github.com/jpwong/ttypal-ai/go/internal/protocol"
+	"github.com/jpwong/ttypal-ai/go/internal/pump"
+	"github.com/jpwong/ttypal-ai/go/internal/ringbuf"
 )
 
 type fakeDevice struct {

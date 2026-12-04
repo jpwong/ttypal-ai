@@ -22,7 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/protocol"
+	"github.com/jpwong/ttypal-ai/go/internal/protocol"
 )
 
 // Fatal handshake errors: retrying cannot fix them.

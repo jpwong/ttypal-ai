@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/ringbuf"
+	"github.com/jpwong/ttypal-ai/go/internal/ringbuf"
 )
 
 // ErrOffline is returned by Write when no serial port is currently open.

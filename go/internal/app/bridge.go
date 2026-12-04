@@ -1,6 +1,6 @@
-// Command ttypal-bridge is the Windows-side remote serial bridge. It opens a
-// COM port, keeps a bounded RX history and connects outbound to a relay.
-package main
+// Package app contains the command entry points for the unified ttypal
+// binary (bridge/client/relay).
+package app
 
 import (
 	"context"
@@ -15,25 +15,20 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/bridge"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/config"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/link"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/platform"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/protocol"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/pump"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/ringbuf"
-	"github.com/jpwong/ttypal-ai/bridge-go/internal/serial"
+	"github.com/jpwong/ttypal-ai/go/internal/bridge"
+	"github.com/jpwong/ttypal-ai/go/internal/config"
+	"github.com/jpwong/ttypal-ai/go/internal/link"
+	"github.com/jpwong/ttypal-ai/go/internal/platform"
+	"github.com/jpwong/ttypal-ai/go/internal/protocol"
+	"github.com/jpwong/ttypal-ai/go/internal/pump"
+	"github.com/jpwong/ttypal-ai/go/internal/ringbuf"
+	"github.com/jpwong/ttypal-ai/go/internal/serial"
+	"github.com/jpwong/ttypal-ai/go/internal/version"
 )
 
-// version is overridden at build time with -ldflags "-X main.version=...".
-var version = "0.1.0-dev"
-
-func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
-}
-
-func run(args []string, stdout, stderr *os.File) int {
-	fs := flag.NewFlagSet("ttypal-bridge", flag.ContinueOnError)
+// RunBridge implements `ttypal bridge`.
+func RunBridge(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ttypal bridge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	var (
@@ -54,7 +49,7 @@ func run(args []string, stdout, stderr *os.File) int {
 	}
 
 	if *showVersion {
-		fmt.Fprintf(stdout, "ttypal-bridge %s (protocol %d)\n", version, protocol.Version)
+		fmt.Fprintf(stdout, "ttypal bridge %s (protocol %d)\n", version.Version, protocol.Version)
 		return 0
 	}
 
@@ -93,7 +88,7 @@ func run(args []string, stdout, stderr *os.File) int {
 		return 0
 	}
 	if cfgErr != nil {
-		fmt.Fprintf(stderr, "ttypal-bridge: %v\n", cfgErr)
+		fmt.Fprintf(stderr, "ttypal bridge: %v\n", cfgErr)
 		return 1
 	}
 
@@ -130,7 +125,7 @@ func run(args []string, stdout, stderr *os.File) int {
 			}
 		},
 	)
-	rt = bridge.New(cfg, ring, dev, dial, bootID, version, logger)
+	rt = bridge.New(cfg, ring, dev, dial, bootID, version.Version, logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -166,8 +161,8 @@ func newLogger(level string, w io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: lvl}))
 }
 
-func printDiagnose(w *os.File, cfg config.Config, cfgErr error) {
-	fmt.Fprintf(w, "ttypal-bridge %s\n", version)
+func printDiagnose(w io.Writer, cfg config.Config, cfgErr error) {
+	fmt.Fprintf(w, "ttypal bridge %s\n", version.Version)
 	fmt.Fprintf(w, "protocol: %d (max frame %d bytes)\n", protocol.Version, protocol.MaxFrameSize())
 	fmt.Fprintf(w, "os/arch: %s/%s\n", runtime.GOOS, runtime.GOARCH)
 	fmt.Fprintf(w, "config: %s\n", config.DefaultPath())
