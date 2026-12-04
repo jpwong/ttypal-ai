@@ -45,6 +45,8 @@ func main() {
 		code = app.RunAttach(os.Args[2:], os.Stdout, os.Stderr)
 	case "relay":
 		code = app.RunRelay(os.Args[2:], os.Stdout, os.Stderr)
+	case "launch":
+		code = app.RunLaunch(os.Args[2:], os.Stdout, os.Stderr)
 	case "send":
 		code = app.RunSend(os.Args[2:], os.Stdout, os.Stderr)
 	case "tail":
@@ -69,6 +71,7 @@ Usage:
   ttypal attach [flags]   attach to a remote device through a relay
   ttypal bridge [flags]   expose a local serial port through a relay
   ttypal relay [flags]    run the relay (Linux only)
+  ttypal launch [flags]   open the local launcher UI
   ttypal send [flags] CMD send a command to a running session
   ttypal tail [flags]     follow a running session's log
   ttypal status [flags]   show session/bridge status

@@ -23,6 +23,7 @@ Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
 | Client: local serial, follow, raw console, log (`ttypal client`) | implemented (hardware verified) |
 | Runtime bridge toggle + local JSON API (`internal/api`) | implemented + tests |
 | Full-screen TUI (`internal/app/tui.go`) | implemented |
+| Click-to-run launcher (`cmd/ttypal-launcher`) | implemented |
 | Remote attach over TLS (`ttypal attach`) | implemented: session/TUI/API |
 | CLI control: `send`/`tail`/`status`/`ctl` | implemented (hardware verified) |
 | Unified binary `ttypal bridge|client|relay` (`cmd/ttypal`) | all three wired |
@@ -75,16 +76,30 @@ ttypal --port COM5 --baud 1500000 --raw
 ttypal --port COM5 --baud 1500000 --no-tui --follow
 ```
 
-TUI keys:
+The bottom edit line is always available. Keystrokes go to whichever area has
+focus:
 
-| Key | Action |
+- **log focus** (default): keys go straight to the device, so `Tab` completion,
+  arrows and `Ctrl-A/E` are handled by the board's shell; the echo appears in
+  the log.
+- **edit focus**: the bottom line is a local editor; `Enter` sends the line,
+  `Backspace` and history work locally.
+
+Click the log area or the bottom line to move focus (or press `Ctrl-G`). The
+mouse toolbar is clickable, so Fn/F-keys are not required:
+
+| Input | Action |
 |---|---|
-| `F2` / `Ctrl-B` / `Alt-B` | toggle the bridge |
-| `F3` / `Ctrl-T` / `Alt-S` | toggle share `rw`/`ro` |
-| `Enter` | send the input line |
+| mouse | click log/input to focus; click toolbar buttons; wheel scrolls the log |
+| `Ctrl-G` | toggle log/edit focus |
+| `Alt-B` / `F2` | toggle the bridge |
+| `Alt-S` / `F3` | toggle share `rw`/`ro` |
+| `Alt-Q` / `F10` / `Ctrl-]` | quit |
 | `PgUp` / `PgDn` | scroll; `End` returns to live |
-| `Ctrl-L` | clear the view |
-| `Ctrl-C` | quit (Ctrl-] in `--raw` mode) |
+| log focus | all other keys (`Tab`, arrows, `Ctrl-C`, ...) go to the device |
+| edit focus | `Enter` sends; `Backspace`/history are local |
+
+The toolbar is `[Bridge ...] [Share ...] [Focus log|edit] [Clear] [Quit]`.
 
 The TUI never writes logs to the screen; diagnostics go to
 `client-*.debug.log` next to the raw log. The local API stays available while
@@ -94,6 +109,31 @@ Logs default to `%LOCALAPPDATA%\ttypal\logs` on Windows,
 `~/Library/Logs/ttypal` on macOS and `~/.local/state/ttypal/logs` on Linux.
 `--last-n` replays history to the local view; gaps are printed as
 `[ttypal] gap: lost N bytes`.
+
+## Launcher
+
+`ttypal-launcher.exe` is a terminal application meant to be opened in a native
+terminal window (Windows Terminal on Windows):
+
+```sh
+go build -o dist/ttypal-launcher.exe ./cmd/ttypal-launcher
+```
+
+A desktop shortcut can run:
+
+```powershell
+wt.exe -w 0 new-tab -- "D:\work\ttypal\go\dist\ttypal-launcher.exe"
+```
+
+It shows a settings form (port with VID/PID, baud, session name, optional bridge
+relay/device/token/share). Activate "启动 TUI"; the same window switches to the
+client TUI — no browser and no second terminal.
+
+Keys: `↑/↓` or `Tab` move, `←/→` change selects, typing edits, `Space`/`Enter`
+toggles or activates, `Ctrl-C` quits. Mouse clicks focus fields and press
+buttons. Settings persist in `%APPDATA%\ttypal\launcher.json` (0600).
+
+`ttypal launch` runs the same form from any terminal (Windows/Linux/macOS).
 
 ## Local control API
 
