@@ -357,7 +357,7 @@ func (s *Server) handleClient(ctx context.Context, nc net.Conn, w *writer, f pro
 		switch f.Type {
 		case protocol.Tx:
 			if !cc.leaseValid() {
-				cc.sendError("read_only", "write lease expired")
+				cc.sendError("read_only", cc.writeDeniedMessage())
 				continue
 			}
 			if err := bridge.send(protocol.Frame{Type: protocol.Tx, Payload: f.Payload}); err != nil {
@@ -572,6 +572,16 @@ func (c *clientPeer) close() {
 		close(c.done)
 		_ = c.nc.Close()
 	})
+}
+
+func (c *clientPeer) writeDeniedMessage() string {
+	c.mu.Lock()
+	mode := c.mode
+	c.mu.Unlock()
+	if mode != "rw" {
+		return "client is read-only"
+	}
+	return "write lease expired"
 }
 
 func (c *clientPeer) leaseValid() bool {

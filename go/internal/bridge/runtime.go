@@ -46,6 +46,7 @@ type Runtime struct {
 
 	streaming atomic.Bool
 	serialOK  atomic.Bool
+	shareRO   atomic.Bool
 
 	wake chan struct{}
 }
@@ -364,6 +365,16 @@ func (r *Runtime) sendGapLocked(sender link.Sender, lost uint64) error {
 }
 
 func (r *Runtime) writeTX(sender link.Sender, data []byte) error {
+	if r.shareRO.Load() {
+		f, err := protocol.NewJSONFrame(protocol.Error, map[string]any{
+			"code":    "read_only",
+			"message": "local share is read-only",
+		})
+		if err != nil {
+			return err
+		}
+		return sender.Send(f)
+	}
 	if r.dev == nil {
 		return fmt.Errorf("bridge: no serial device")
 	}
@@ -377,6 +388,9 @@ func (r *Runtime) writeTX(sender link.Sender, data []byte) error {
 	}
 	return sender.Send(ack)
 }
+
+// SetShareReadOnly rejects remote TX while keeping sharing enabled.
+func (r *Runtime) SetShareReadOnly(ro bool) { r.shareRO.Store(ro) }
 
 func (r *Runtime) sender() link.Sender {
 	r.mu.RLock()

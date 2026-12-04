@@ -19,9 +19,15 @@ Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
 | `serialprobe` hardware diagnostic (`cmd/serialprobe`) | implemented |
 | Relay link: TLS dial, HELLO, heartbeat, reconnect (`internal/link`) | implemented + fake-relay unit tests |
 | Runtime: config, replay, live stream, TX, STATUS (`internal/config`, `internal/bridge`) | implemented + unit tests |
-| Unified binary `ttypal bridge|client|relay` (`cmd/ttypal`) | bridge + relay wired; client stub |
+| Session hub: fan-out, replay, log, gap (`internal/session`) | implemented + unit tests |
+| Client: local serial, follow, raw console, log (`ttypal client`) | implemented (hardware verified) |
+| Runtime bridge toggle + local JSON API (`internal/api`) | implemented + tests |
+| Remote attach over TLS (`ttypal attach`) | implemented + hardware verified |
+| CLI control: `send`/`tail`/`status`/`ctl` | implemented (hardware verified) |
+| Unified binary `ttypal bridge|client|relay` (`cmd/ttypal`) | all three wired |
 | Go relay: TLS, token/ACL, lease, replay, forwarding (`internal/relay`) | implemented + end-to-end unit tests (Linux support) |
-| Headless/TUI client (`internal/client`, `internal/tui`) | pending (P2/P4) |
+| TUI | pending |
+| Python client | frozen (legacy) |
 
 ## Build and test
 
@@ -54,6 +60,85 @@ $env:TTYPAL_BRIDGE_TOKEN = "..."              # preferred over a plaintext token
 Lookup order: `--config`, then `ttypal-bridge.toml` next to the exe, then
 `%PROGRAMDATA%\ttypal\bridge.toml`. `--diagnose` prints the resolved config,
 serial settings, ports and auto-selection without connecting.
+
+## Client
+
+```powershell
+# follow a local serial port, write a raw log
+ttypal client --port COM5 --baud 1500000 --follow
+
+# interactive console: stdin -> serial, Ctrl-] quits
+ttypal client --port COM5 --baud 1500000 --raw --follow
+
+# also publish this session to a relay (toggle at runtime via `ttypal ctl`)
+ttypal client --port COM5 --bridge \
+  --bridge-relay tls://relay.example:7443 \
+  --bridge-device tester-01/sv15 \
+  --bridge-token "$env:TTYPAL_BRIDGE_TOKEN"
+```
+
+Logs default to `%LOCALAPPDATA%\ttypal\logs` on Windows,
+`~/Library/Logs/ttypal` on macOS and `~/.local/state/ttypal/logs` on Linux.
+`--last-n` replays history to the local view; gaps are printed as
+`[ttypal] gap: lost N bytes`.
+
+## Local control API
+
+Every client session exposes a JSON-over-socket API (Unix socket on POSIX,
+loopback TCP on Windows). The socket endpoint and log path are written to
+`ttypal-<session>.session` in the platform temp/runtime directory.
+
+```sh
+ttypal status -S COM5
+ttypal send   -S COM5 --wait --prompt '# ' 'uname -a'
+ttypal ctl    -S COM5 bridge on
+ttypal ctl    -S COM5 share ro
+ttypal tail   -S COM5 --last 4096
+```
+
+Commands: `send`, `send_wait`, `expect_send`, `expect_send_wait`, `probe`,
+`status`, `bridge on|off|status`, `share rw|ro`, `log`.
+
+`bridge on` connects the session to the configured relay; `share ro` keeps
+sharing read-only even when the remote token allows writes. Bridge traffic is
+served from the same session ring, so local viewing is never interrupted.
+
+**Python status:** the legacy Python `ttypal` package is frozen. It still
+speaks the same JSON protocol on POSIX, but all new work (client, API, TUI,
+transfers) happens in Go.
+
+## Remote attach
+
+```sh
+ttypal attach --relay tls://relay.example:7443 \
+  --device tester-01/sv15 --token "$TTYPAL_REMOTE_TOKEN" --mode rw --follow
+
+ttypal attach ... --raw        # stdin -> remote TX, Ctrl-] quits
+ttypal attach ... --last-n 1048576
+```
+
+`attach` replays history first (`from_seq`/`last_n`), then follows live data;
+`--mode ro` attaches read-only. The relay enforces the single-writer lease.
+
+For local testing, generate a dev CA and server certificate:
+
+```sh
+go run ./cmd/certgen --out ./certs --host 127.0.0.1
+```
+
+### End-to-end TLS check (2026-12-04)
+
+`ttypal relay` (self-signed CA from `cmd/certgen`) on 127.0.0.1, `ttypal
+client --port COM5` with the bridge configured, then:
+
+| Step | Result |
+|---|---|
+| `ttypal ctl -S COM5 bridge on` | relay logged `bridge connected` |
+| `ttypal attach ... --token alice --mode rw` + `uname -a` | board output received |
+| attach with no input | replayed `uname -a` history |
+| `--token bob --mode ro` + TX | relay error `read_only: client is read-only` |
+| `ttypal ctl bridge off` then attach | `offline: bridge is offline` |
+| `ttypal ctl bridge on` then attach | history + live data again |
 
 ## Relay (Linux)
 
@@ -162,9 +247,8 @@ go run ./cmd/serialprobe --port COM5 --duration 15s --idle-timeout 2s \
 
 ## Next steps
 
-1. **M0 hardware**: replug / COM renumbering and 60 min soak remain; sustained
-   1.5 M loss is accepted (see above).
-2. **M2 relay + client**: Python asyncio relay and `RemoteSerialConnection`,
-   then end-to-end `bridge ↔ relay ↔ ttypal` on COM5/COM6.
-3. **Production**: file logging, single instance, startup shortcut, code
-   signing.
+1. **TUI**: log view, status bar, `b` bridge toggle and `s` share mode.
+2. **Remote session source**: attach into the same session hub so a remote
+   device can be viewed like a local one.
+3. **Production**: file logging/rotation, single instance, startup shortcut,
+   code signing, release matrix.

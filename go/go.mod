@@ -10,4 +10,5 @@ require (
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/creack/goselect v0.1.2 // indirect
+	golang.org/x/term v0.20.0 // indirect
 )

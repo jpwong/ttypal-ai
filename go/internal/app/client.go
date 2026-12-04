@@ -1,14 +1,351 @@
 package app
 
 import (
+	"bytes"
+	"context"
+	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/jpwong/ttypal-ai/go/internal/api"
+	"github.com/jpwong/ttypal-ai/go/internal/bridge"
+	"github.com/jpwong/ttypal-ai/go/internal/config"
+	"github.com/jpwong/ttypal-ai/go/internal/link"
+	"github.com/jpwong/ttypal-ai/go/internal/protocol"
+	"github.com/jpwong/ttypal-ai/go/internal/pump"
+	"github.com/jpwong/ttypal-ai/go/internal/ringbuf"
+	"github.com/jpwong/ttypal-ai/go/internal/serial"
+	"github.com/jpwong/ttypal-ai/go/internal/session"
+	"github.com/jpwong/ttypal-ai/go/internal/version"
 )
 
-// RunClient implements `ttypal client`.
+// quitByte is Ctrl-] in raw mode.
+const quitByte = 0x1d
+
+// RunClient implements `ttypal client`: a local serial session with follow,
+// raw console, local log and an optional, runtime-toggleable bridge.
 func RunClient(args []string, stdout, stderr io.Writer) int {
-	_ = args
-	_ = stdout
-	fmt.Fprintln(stderr, "ttypal client: not implemented yet (P2)")
-	return 1
+	fs := flag.NewFlagSet("ttypal client", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		showVersion = fs.Bool("version", false, "print version and exit")
+		port        = fs.String("port", "auto", `serial port ("auto" or e.g. COM5)`)
+		baud        = fs.Int("baud", 1500000, "baud rate")
+		vid         = fs.String("vid", "", "USB VID filter for auto selection")
+		pid         = fs.String("pid", "", "USB PID filter for auto selection")
+		serialNum   = fs.String("serial", "", "USB serial number filter for auto selection")
+		logDir      = fs.String("log-dir", "", "log directory (default: platform log dir)")
+		lastN       = fs.Uint64("last-n", 0, "replay this many history bytes on start (0=live only)")
+		follow      = fs.Bool("follow", true, "print RX bytes to stdout")
+		raw         = fs.Bool("raw", false, "raw console: stdin -> serial, Ctrl-] quits")
+		duration    = fs.Duration("duration", 0, "exit after this duration (0=until Ctrl-C)")
+
+		sessionName = fs.String("session", "", "session name for discovery (default: port)")
+		profileName = fs.String("profile", "", "board profile for session discovery")
+		share       = fs.String("share", "rw", "remote share mode: rw or ro")
+		noAPI       = fs.Bool("no-api", false, "disable the local control socket")
+
+		bridgeOn       = fs.Bool("bridge", false, "publish this session to a relay")
+		bridgeRelay    = fs.String("bridge-relay", "", "relay URL for --bridge (tls://host:port)")
+		bridgeDevice   = fs.String("bridge-device", "", "device id for --bridge")
+		bridgeToken    = fs.String("bridge-token", "", "device token for --bridge")
+		bridgeInsecure = fs.Bool("bridge-insecure", false, "skip relay certificate verification (testing only)")
+	)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	if *showVersion {
+		fmt.Fprintf(stdout, "ttypal client %s (protocol %d)\n", version.Version, protocol.Version)
+		return 0
+	}
+	if *share != "rw" && *share != "ro" {
+		fmt.Fprintln(stderr, "ttypal client: --share must be rw or ro")
+		return 2
+	}
+
+	scfg := serial.DefaultConfig()
+	scfg.Port = *port
+	scfg.Baud = *baud
+	scfg.VID = *vid
+	scfg.PID = *pid
+	scfg.SerialNumber = *serialNum
+
+	logger := newLogger("info", stderr)
+
+	logPath, logFile, err := openLog(*logDir, scfg.Port)
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal client: %v\n", err)
+		return 1
+	}
+	defer logFile.Close()
+
+	bootID := bridge.NewBootID()
+	ring := ringbuf.New(8<<20, bootID)
+	dev := pump.New(
+		func() (pump.Port, string, error) { return serial.OpenNamed(scfg) },
+		ring,
+		pump.DefaultConfig(),
+		logger,
+		nil,
+	)
+	sess := session.New(ring, dev, session.Options{
+		LogWriter: logFile,
+		Logger:    logger,
+	})
+
+	baseCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithCancel(baseCtx)
+	defer cancel()
+	if *duration > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, *duration)
+		defer stop()
+	}
+
+	go func() { _ = dev.Run(ctx) }()
+	go sess.Run(ctx)
+
+	bcfg, dial, err := bridgeConfigFromFlags(scfg, *bridgeRelay, *bridgeDevice, *bridgeToken, *bridgeInsecure)
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal client: %v\n", err)
+		return 1
+	}
+	pub := newPublisher(ctx, bcfg, scfg, ring, sess, dial, bootID, version.Version, logger, *share == "ro")
+	defer pub.Close()
+
+	if *bridgeOn {
+		if err := pub.SetEnabled(true); err != nil {
+			fmt.Fprintf(stderr, "ttypal client: %v\n", err)
+			return 1
+		}
+	}
+
+	if !*noAPI {
+		name := *sessionName
+		if name == "" {
+			name = sanitizeName(scfg.Port)
+		}
+		backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
+		srv := api.New(backend, name, *profileName, scfg.Port, scfg.Baud, logger)
+		if err := srv.Start(); err != nil {
+			logger.Warn("control api disabled", "err", err)
+		} else {
+			defer srv.Close()
+			logger.Info("control api ready", "socket", srv.SocketPath())
+		}
+	}
+
+	logger.Info("session started", "port", scfg.Port, "baud", scfg.Baud, "log", logPath)
+
+	sub := sess.Subscribe(*lastN)
+	defer sess.Unsubscribe(sub)
+
+	if *raw {
+		restore := makeRaw(stderr)
+		defer restore()
+		startRawInput(sess, cancel, logger)
+	}
+
+	if !*follow && !*raw {
+		<-ctx.Done()
+		return 0
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-sub.Done():
+			return 0
+		case ev := <-sub.C:
+			if ev.Gap > 0 {
+				fmt.Fprintf(stdout, "\r\n[ttypal] gap: lost %d bytes\r\n", ev.Gap)
+			}
+			if _, err := stdout.Write(ev.Data); err != nil {
+				return 0
+			}
+		}
+	}
 }
+
+func bridgeConfigFromFlags(scfg serial.Config, relayURL, deviceID, token string, insecure bool) (*config.Config, link.Dialer, error) {
+	if relayURL == "" && deviceID == "" && token == "" {
+		return nil, nil, nil
+	}
+	if relayURL == "" || deviceID == "" || token == "" {
+		return nil, nil, fmt.Errorf("--bridge-relay, --bridge-device and --bridge-token must be used together")
+	}
+	cfg := config.Default()
+	cfg.Serial = scfg
+	cfg.Relay.URL = relayURL
+	cfg.Relay.DeviceID = deviceID
+	cfg.Relay.Token = token
+	cfg.Relay.Insecure = insecure
+	if err := cfg.Validate(); err != nil {
+		return nil, nil, err
+	}
+	dial, err := link.NewTLSDialer(link.TLSConfig{
+		URL:      cfg.Relay.URL,
+		CAFile:   cfg.Relay.CAFile,
+		Insecure: cfg.Relay.Insecure,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &cfg, dial, nil
+}
+
+func makeRaw(stderr io.Writer) func() {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return func() {}
+	}
+	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
+	if err != nil {
+		fmt.Fprintf(stderr, "raw mode: %v\n", err)
+		return func() {}
+	}
+	fmt.Fprintf(stderr, "raw mode, Ctrl-] quits\r\n")
+	return func() { _ = term.Restore(int(os.Stdin.Fd()), oldState) }
+}
+
+func startRawInput(sess *session.Session, cancel context.CancelFunc, logger *slog.Logger) {
+	go func() {
+		buf := make([]byte, 1024)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if n > 0 {
+				chunk := buf[:n]
+				quit := false
+				if idx := bytes.IndexByte(chunk, quitByte); idx >= 0 {
+					chunk = chunk[:idx]
+					quit = true
+				}
+				if len(chunk) > 0 {
+					writeWithRetry(sess, chunk, logger)
+				}
+				if quit {
+					cancel()
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+}
+
+func writeWithRetry(sess *session.Session, data []byte, logger *slog.Logger) {
+	for attempt := 0; attempt < 40; attempt++ {
+		err := sess.Write(data)
+		if err == nil {
+			return
+		}
+		if attempt == 0 {
+			logger.Warn("serial not ready, retrying write", "err", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	logger.Error("serial write failed", "bytes", len(data))
+}
+
+func openLog(dir, port string) (string, *os.File, error) {
+	if dir == "" {
+		dir = defaultLogDir()
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", nil, fmt.Errorf("create log dir: %w", err)
+	}
+	name := fmt.Sprintf("client-%s-%s.log", sanitizeName(port), time.Now().Format("20060102-150405"))
+	path := filepath.Join(dir, name)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return "", nil, fmt.Errorf("open log: %w", err)
+	}
+	return path, f, nil
+}
+
+func defaultLogDir() string {
+	switch runtime.GOOS {
+	case "windows":
+		if d := os.Getenv("LOCALAPPDATA"); d != "" {
+			return filepath.Join(d, "ttypal", "logs")
+		}
+	case "darwin":
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, "Library", "Logs", "ttypal")
+		}
+	default:
+		if d := os.Getenv("XDG_STATE_HOME"); d != "" {
+			return filepath.Join(d, "ttypal", "logs")
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, ".local", "state", "ttypal", "logs")
+		}
+	}
+	return "ttypal-logs"
+}
+
+func sanitizeName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "serial"
+	}
+	return b.String()
+}
+
+// clientBackend adapts a session and publisher to the local API.
+type clientBackend struct {
+	sess    *session.Session
+	logPath string
+	pub     *publisher
+}
+
+func (b *clientBackend) Write(p []byte) error {
+	for attempt := 0; attempt < 20; attempt++ {
+		if err := b.sess.Write(p); err == nil {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return b.sess.Write(p)
+}
+
+func (b *clientBackend) Stats() ringbuf.Stats { return b.sess.Stats() }
+func (b *clientBackend) PortName() string     { return b.sess.PortName() }
+func (b *clientBackend) LogPath() string      { return b.logPath }
+
+func (b *clientBackend) SubscribeFrom(seq uint64) *session.Subscriber {
+	return b.sess.SubscribeFrom(seq)
+}
+
+func (b *clientBackend) Unsubscribe(sub *session.Subscriber) { b.sess.Unsubscribe(sub) }
+
+func (b *clientBackend) BridgeStatus() api.BridgeStatus { return b.pub.Status() }
+func (b *clientBackend) SetBridge(on bool) error        { return b.pub.SetEnabled(on) }
+func (b *clientBackend) ConfigureBridge(relay, device, token, caFile string, insecure bool) error {
+	return b.pub.Configure(relay, device, token, caFile, insecure)
+}
+func (b *clientBackend) ShareMode() string              { return b.pub.ShareMode() }
+func (b *clientBackend) SetShareMode(mode string) error { return b.pub.SetShareMode(mode) }

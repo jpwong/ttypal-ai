@@ -1,0 +1,316 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jpwong/ttypal-ai/go/internal/api"
+)
+
+type controlFlags struct {
+	session string
+	profile string
+	socket  string
+	timeout time.Duration
+}
+
+func (c *controlFlags) add(fs *flag.FlagSet) {
+	fs.StringVar(&c.session, "session", "", "session name")
+	fs.StringVar(&c.session, "S", "", "session name (shorthand)")
+	fs.StringVar(&c.profile, "profile", "", "board profile")
+	fs.StringVar(&c.profile, "b", "", "board profile (shorthand)")
+	fs.StringVar(&c.socket, "socket", "", "explicit API endpoint (unix path or tcp://host:port)")
+	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "request timeout")
+}
+
+func (c *controlFlags) client() (*api.Client, error) {
+	endpoint := c.socket
+	if endpoint == "" {
+		var err error
+		endpoint, err = api.Lookup(c.session, c.profile)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return api.NewClient(endpoint, c.timeout), nil
+}
+
+// RunStatus implements `ttypal status`.
+func RunStatus(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ttypal status", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var flags controlFlags
+	asJSON := fs.Bool("json", false, "print the raw JSON response")
+	flags.add(fs)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	client, err := flags.client()
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal status: %v\n", err)
+		return 1
+	}
+	resp, err := client.Request(map[string]any{"cmd": "status"})
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal status: %v\n", err)
+		return 1
+	}
+	if resp["status"] != "ok" {
+		fmt.Fprintf(stderr, "ttypal status: %v\n", resp["message"])
+		return 1
+	}
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(resp["data"])
+		return 0
+	}
+	data, _ := resp["data"].(map[string]any)
+	baud, _ := data["baud"].(float64)
+	rxSeq, _ := data["rx_seq"].(float64)
+	fmt.Fprintf(stdout, "session=%v port=%v baud=%.0f rx_seq=%.0f share=%v\n",
+		data["session"], data["port"], baud, rxSeq, data["share"])
+	if br, ok := data["bridge"].(map[string]any); ok {
+		parts := []string{
+			fmt.Sprintf("enabled=%v", br["enabled"]),
+			fmt.Sprintf("state=%v", br["state"]),
+		}
+		if v, ok := br["device_id"].(string); ok && v != "" {
+			parts = append(parts, "device="+v)
+		}
+		if v, ok := br["relay"].(string); ok && v != "" {
+			parts = append(parts, "relay="+v)
+		}
+		if v, ok := br["error"].(string); ok && v != "" {
+			parts = append(parts, "error="+v)
+		}
+		fmt.Fprintln(stdout, "bridge "+strings.Join(parts, " "))
+	}
+	fmt.Fprintf(stdout, "log=%v\nsocket=%v\n", data["log"], data["socket"])
+	return 0
+}
+
+// RunSend implements `ttypal send`.
+func RunSend(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ttypal send", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var flags controlFlags
+	flags.add(fs)
+	wait := fs.Bool("wait", false, "wait for a prompt after sending")
+	prompt := fs.String("prompt", "# ", "prompt to wait for")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	command := strings.Join(fs.Args(), " ")
+	if command == "" {
+		fmt.Fprintln(stderr, "ttypal send: missing command")
+		return 2
+	}
+
+	client, err := flags.client()
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal send: %v\n", err)
+		return 1
+	}
+	req := map[string]any{"cmd": "send", "data": command}
+	if *wait {
+		req["cmd"] = "send_wait"
+		req["prompt"] = *prompt
+		req["timeout"] = flags.timeout.Seconds()
+	}
+	resp, err := client.Request(req)
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal send: %v\n", err)
+		return 1
+	}
+	if out, ok := resp["output"].(string); ok && out != "" {
+		fmt.Fprint(stdout, out)
+	}
+	if resp["status"] != "ok" {
+		fmt.Fprintf(stderr, "ttypal send: %v\n", resp["message"])
+		return 1
+	}
+	return 0
+}
+
+// reorderCtlArgs lets flags appear after the subcommand:
+//
+//	ttypal ctl -S COM5 bridge on --relay ... --device ...
+func reorderCtlArgs(args []string) []string {
+	valueFlags := map[string]bool{
+		"-S": true, "--session": true,
+		"-b": true, "--profile": true,
+		"--socket": true, "--timeout": true,
+		"--relay": true, "--device": true, "--token": true, "--ca": true,
+	}
+	var flags, positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-" || !strings.HasPrefix(a, "-") {
+			positional = append(positional, a)
+			continue
+		}
+		flags = append(flags, a)
+		name := a
+		if idx := strings.IndexByte(a, '='); idx >= 0 {
+			name = a[:idx]
+		}
+		if !strings.Contains(a, "=") && valueFlags[name] && i+1 < len(args) {
+			flags = append(flags, args[i+1])
+			i++
+		}
+	}
+	return append(flags, positional...)
+}
+
+// RunCtl implements `ttypal ctl` for bridge/share/log/status controls.
+func RunCtl(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ttypal ctl", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var flags controlFlags
+	flags.add(fs)
+	relay := fs.String("relay", "", "relay URL for bridge on")
+	device := fs.String("device", "", "device id for bridge on")
+	token := fs.String("token", "", "device token for bridge on")
+	caFile := fs.String("ca", "", "CA bundle for bridge on")
+	insecure := fs.Bool("insecure", false, "skip relay certificate verification (testing only)")
+	if err := fs.Parse(reorderCtlArgs(args)); err != nil {
+		return 2
+	}
+	rest := fs.Args()
+	if len(rest) == 0 {
+		fmt.Fprintln(stderr, "usage: ttypal ctl status|bridge on|off|status|share rw|ro|log")
+		return 2
+	}
+
+	var req map[string]any
+	switch rest[0] {
+	case "status":
+		req = map[string]any{"cmd": "status"}
+	case "bridge":
+		action := "status"
+		if len(rest) > 1 {
+			action = rest[1]
+		}
+		req = map[string]any{"cmd": "bridge", "action": action}
+		if action == "on" {
+			if *relay != "" {
+				req["relay"] = *relay
+			}
+			if *device != "" {
+				req["device_id"] = *device
+			}
+			if *token != "" {
+				req["token"] = *token
+			}
+			if *caFile != "" {
+				req["ca_file"] = *caFile
+			}
+			if *insecure {
+				req["insecure"] = true
+			}
+		}
+	case "share":
+		if len(rest) < 2 {
+			req = map[string]any{"cmd": "share"}
+		} else {
+			req = map[string]any{"cmd": "share", "mode": rest[1]}
+		}
+	case "log":
+		req = map[string]any{"cmd": "log"}
+	default:
+		fmt.Fprintf(stderr, "ttypal ctl: unknown command %q\n", rest[0])
+		return 2
+	}
+
+	client, err := flags.client()
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal ctl: %v\n", err)
+		return 1
+	}
+	resp, err := client.Request(req)
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal ctl: %v\n", err)
+		return 1
+	}
+	enc := json.NewEncoder(stdout)
+	_ = enc.Encode(resp)
+	if resp["status"] != "ok" {
+		return 1
+	}
+	return 0
+}
+
+// RunTail implements `ttypal tail` by following the session log file.
+func RunTail(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ttypal tail", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var flags controlFlags
+	flags.add(fs)
+	last := fs.Int64("last", 4096, "show the last N bytes on start")
+	follow := fs.Bool("follow", true, "keep following new output")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	client, err := flags.client()
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal tail: %v\n", err)
+		return 1
+	}
+	resp, err := client.Request(map[string]any{"cmd": "status"})
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal tail: %v\n", err)
+		return 1
+	}
+	data, _ := resp["data"].(map[string]any)
+	logPath, _ := data["log"].(string)
+	if logPath == "" {
+		fmt.Fprintln(stderr, "ttypal tail: session has no log path")
+		return 1
+	}
+	f, err := os.Open(logPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal tail: %v\n", err)
+		return 1
+	}
+	defer f.Close()
+
+	if *last > 0 {
+		if st, err := f.Stat(); err == nil {
+			offset := st.Size() - *last
+			if offset < 0 {
+				offset = 0
+			}
+			_, _ = f.Seek(offset, io.SeekStart)
+		}
+	}
+	buf := make([]byte, 4096)
+	for {
+		n, err := f.Read(buf)
+		if n > 0 {
+			_, _ = stdout.Write(buf[:n])
+		}
+		if err != nil && err != io.EOF {
+			fmt.Fprintf(stderr, "ttypal tail: %v\n", err)
+			return 1
+		}
+		if !*follow {
+			return 0
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+var _ = context.Background
+var _ = signal.NotifyContext
+var _ = syscall.SIGTERM
