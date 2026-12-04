@@ -7,4 +7,7 @@ require (
 	golang.org/x/sys v0.20.0
 )
 
-require github.com/creack/goselect v0.1.2 // indirect
+require (
+	github.com/BurntSushi/toml v1.6.0 // indirect
+	github.com/creack/goselect v0.1.2 // indirect
+)

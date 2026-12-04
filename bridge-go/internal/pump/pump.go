@@ -88,6 +88,7 @@ type Pump struct {
 	name string
 
 	writeMu sync.Mutex
+	wake    chan struct{}
 }
 
 // New builds a pump. onStatus and logger may be nil.
@@ -101,11 +102,23 @@ func New(open Opener, ring *ringbuf.Ring, cfg Config, logger *slog.Logger, onSta
 		cfg:      cfg.withDefaults(),
 		log:      logger,
 		onStatus: onStatus,
+		wake:     make(chan struct{}, 1),
 	}
 }
 
 // Ring exposes the shared history ring (the relay layer replays from it).
 func (p *Pump) Ring() *ringbuf.Ring { return p.ring }
+
+// Updates is signalled (coalesced, non-blocking) after new RX bytes are
+// appended, so the relay layer can stream live data without polling.
+func (p *Pump) Updates() <-chan struct{} { return p.wake }
+
+func (p *Pump) notify() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+}
 
 // Run reads the port until ctx is cancelled. Port errors trigger a reopen with
 // exponential backoff capped at MaxReopenDelay; the ring keeps growing across
@@ -175,6 +188,7 @@ func (p *Pump) readLoop(ctx context.Context, port Port) error {
 		n, err := port.Read(buf)
 		if n > 0 {
 			p.ring.Write(buf[:n])
+			p.notify()
 		}
 		if err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 			continue

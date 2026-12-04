@@ -35,17 +35,17 @@ type Info struct {
 
 // Config is the serial portion of the bridge configuration.
 type Config struct {
-	Port         string
-	VID          string
-	PID          string
-	SerialNumber string
-	Baud         int
-	DataBits     int
-	Parity       string
-	StopBits     int
-	Flow         string
-	DTR          bool
-	RTS          bool
+	Port         string `toml:"port"`
+	VID          string `toml:"vid"`
+	PID          string `toml:"pid"`
+	SerialNumber string `toml:"serial_number"`
+	Baud         int    `toml:"baud"`
+	DataBits     int    `toml:"data_bits"`
+	Parity       string `toml:"parity"`
+	StopBits     int    `toml:"stop_bits"`
+	Flow         string `toml:"flow"`
+	DTR          bool   `toml:"dtr"`
+	RTS          bool   `toml:"rts"`
 }
 
 // DefaultConfig matches the SV15 three-wire UART defaults in the design.

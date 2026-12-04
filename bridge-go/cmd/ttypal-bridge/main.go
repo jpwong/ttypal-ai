@@ -1,20 +1,27 @@
 // Command ttypal-bridge is the Windows-side remote serial bridge. It opens a
 // COM port, keeps a bounded RX history and connects outbound to a relay.
-//
-// This is the M0 scaffold: protocol encoding, the history ring and serial
-// discovery/open are implemented; the relay runtime lands in the next
-// milestones. See docs/remote-serial-design.md.
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
-	"path/filepath"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 
+	"github.com/jpwong/ttypal-ai/bridge-go/internal/bridge"
+	"github.com/jpwong/ttypal-ai/bridge-go/internal/config"
+	"github.com/jpwong/ttypal-ai/bridge-go/internal/link"
+	"github.com/jpwong/ttypal-ai/bridge-go/internal/platform"
 	"github.com/jpwong/ttypal-ai/bridge-go/internal/protocol"
+	"github.com/jpwong/ttypal-ai/bridge-go/internal/pump"
+	"github.com/jpwong/ttypal-ai/bridge-go/internal/ringbuf"
 	"github.com/jpwong/ttypal-ai/bridge-go/internal/serial"
 )
 
@@ -29,43 +36,152 @@ func run(args []string, stdout, stderr *os.File) int {
 	fs := flag.NewFlagSet("ttypal-bridge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	cfg := serial.DefaultConfig()
 	var (
 		showVersion = fs.Bool("version", false, "print version and exit")
 		diagnose    = fs.Bool("diagnose", false, "print diagnostics and exit")
 		configPath  = fs.String("config", "", "path to the bridge TOML config")
+		port        = fs.String("port", "", `serial port ("auto" or e.g. COM7)`)
+		baud        = fs.Int("baud", 0, "override serial baud rate")
+		relayURL    = fs.String("relay", "", "override relay URL (tls://host:port)")
+		token       = fs.String("token", "", "override relay token")
+		deviceID    = fs.String("device-id", "", "override device id")
+		logLevel    = fs.String("log-level", "", "override log level (debug/info/warn/error)")
+		logDir      = fs.String("log-dir", "", "override log directory")
+		insecure    = fs.Bool("insecure", false, "skip relay certificate verification (testing only)")
 	)
-	fs.StringVar(&cfg.Port, "port", cfg.Port, `serial port ("auto" or e.g. COM7)`)
-	fs.IntVar(&cfg.Baud, "baud", cfg.Baud, "baud rate")
-	fs.StringVar(&cfg.VID, "vid", "", "USB VID filter for auto selection")
-	fs.StringVar(&cfg.PID, "pid", "", "USB PID filter for auto selection")
-	fs.StringVar(&cfg.SerialNumber, "serial", "", "USB serial number filter for auto selection")
-
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	switch {
-	case *showVersion:
+	if *showVersion {
 		fmt.Fprintf(stdout, "ttypal-bridge %s (protocol %d)\n", version, protocol.Version)
-		return 0
-	case *diagnose:
-		printDiagnose(stdout, cfg, *configPath)
 		return 0
 	}
 
-	fmt.Fprintln(stderr, "ttypal-bridge: runtime not implemented yet (M0 scaffold)")
-	fmt.Fprintln(stderr, "implemented: protocol, history ring, serial discovery/open; pending: relay loop")
-	return 1
+	cfg, cfgErr := config.Read(*configPath)
+	if cfgErr == nil {
+		config.ApplyEnv(&cfg)
+		if *port != "" {
+			cfg.Serial.Port = *port
+		}
+		if *baud > 0 {
+			cfg.Serial.Baud = *baud
+		}
+		if *relayURL != "" {
+			cfg.Relay.URL = *relayURL
+		}
+		if *token != "" {
+			cfg.Relay.Token = *token
+		}
+		if *deviceID != "" {
+			cfg.Relay.DeviceID = *deviceID
+		}
+		if *logLevel != "" {
+			cfg.Log.Level = *logLevel
+		}
+		if *logDir != "" {
+			cfg.Log.Dir = *logDir
+		}
+		if *insecure {
+			cfg.Relay.Insecure = true
+		}
+		cfgErr = cfg.Validate()
+	}
+
+	if *diagnose {
+		printDiagnose(stdout, cfg, cfgErr)
+		return 0
+	}
+	if cfgErr != nil {
+		fmt.Fprintf(stderr, "ttypal-bridge: %v\n", cfgErr)
+		return 1
+	}
+
+	logger := newLogger(cfg.Log.Level, stderr)
+	if restore, err := platform.SetTimerResolution(1); err != nil {
+		logger.Warn("could not raise timer resolution", "err", err)
+	} else {
+		defer restore()
+	}
+
+	dial, err := link.NewTLSDialer(link.TLSConfig{
+		URL:        cfg.Relay.URL,
+		CAFile:     cfg.Relay.CAFile,
+		ServerName: cfg.Relay.ServerName,
+		Insecure:   cfg.Relay.Insecure,
+	})
+	if err != nil {
+		logger.Error("relay configuration invalid", "err", err)
+		return 1
+	}
+
+	bootID := bridge.NewBootID()
+	ring := ringbuf.New(cfg.Buffer.HistoryBytes, bootID)
+
+	var rt *bridge.Runtime
+	dev := pump.New(
+		func() (pump.Port, string, error) { return serial.OpenNamed(cfg.Serial) },
+		ring,
+		pump.DefaultConfig(),
+		logger,
+		func(st pump.Status) {
+			if rt != nil {
+				rt.OnSerialStatus(st)
+			}
+		},
+	)
+	rt = bridge.New(cfg, ring, dev, dial, bootID, version, logger)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	logger.Info("bridge starting",
+		"device_id", cfg.Relay.DeviceID,
+		"relay", cfg.Relay.URL,
+		"port", cfg.Serial.Port,
+		"baud", cfg.Serial.Baud,
+		"history_bytes", cfg.Buffer.HistoryBytes,
+	)
+
+	go func() { _ = dev.Run(ctx) }()
+	if err := rt.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("bridge stopped", "err", err)
+		return 1
+	}
+	return 0
 }
 
-func printDiagnose(w *os.File, cfg serial.Config, configPath string) {
+func newLogger(level string, w io.Writer) *slog.Logger {
+	var lvl slog.Level
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "warn", "warning":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+	}
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: lvl}))
+}
+
+func printDiagnose(w *os.File, cfg config.Config, cfgErr error) {
 	fmt.Fprintf(w, "ttypal-bridge %s\n", version)
 	fmt.Fprintf(w, "protocol: %d (max frame %d bytes)\n", protocol.Version, protocol.MaxFrameSize())
 	fmt.Fprintf(w, "os/arch: %s/%s\n", runtime.GOOS, runtime.GOARCH)
-	fmt.Fprintf(w, "config: %s\n", resolveConfigPath(configPath))
+	fmt.Fprintf(w, "config: %s\n", config.DefaultPath())
+	if cfgErr != nil {
+		fmt.Fprintf(w, "config error: %v\n", cfgErr)
+	}
+	fmt.Fprintf(w, "relay: %s (device=%s ca=%s server_name=%s insecure=%v)\n",
+		cfg.Relay.URL, cfg.Relay.DeviceID, cfg.Relay.CAFile, cfg.Relay.ServerName, cfg.Relay.Insecure)
 	fmt.Fprintf(w, "serial: port=%s baud=%d %d%s%d flow=%s dtr=%v rts=%v\n",
-		cfg.Port, cfg.Baud, cfg.DataBits, strings.ToUpper(cfg.Parity), cfg.StopBits, cfg.Flow, cfg.DTR, cfg.RTS)
+		cfg.Serial.Port, cfg.Serial.Baud, cfg.Serial.DataBits,
+		strings.ToUpper(cfg.Serial.Parity), cfg.Serial.StopBits, cfg.Serial.Flow,
+		cfg.Serial.DTR, cfg.Serial.RTS)
+	fmt.Fprintf(w, "buffer: history=%d bytes max_data=%d max_replay=%d\n",
+		cfg.Buffer.HistoryBytes, cfg.Buffer.MaxDataBytes, cfg.Buffer.MaxReplayBytes)
 
 	infos, err := serial.List()
 	if err != nil {
@@ -85,27 +201,9 @@ func printDiagnose(w *os.File, cfg serial.Config, configPath string) {
 				in.Name, usb, in.VID, in.PID, in.SerialNumber, in.Product)
 		}
 	}
-	if name, err := serial.Select(infos, cfg); err != nil {
+	if name, err := serial.Select(infos, cfg.Serial); err != nil {
 		fmt.Fprintf(w, "select: no port (%v)\n", err)
 	} else {
 		fmt.Fprintf(w, "select: %s\n", name)
 	}
-}
-
-// resolveConfigPath mirrors the lookup order in the design: explicit flag,
-// then the executable directory, then %PROGRAMDATA%\ttypal.
-func resolveConfigPath(flagValue string) string {
-	if flagValue != "" {
-		return flagValue
-	}
-	if exe, err := os.Executable(); err == nil {
-		candidate := filepath.Join(filepath.Dir(exe), "ttypal-bridge.toml")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate
-		}
-	}
-	if programData := os.Getenv("ProgramData"); programData != "" {
-		return filepath.Join(programData, "ttypal", "bridge.toml")
-	}
-	return "ttypal-bridge.toml"
 }

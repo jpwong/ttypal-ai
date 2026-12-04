@@ -16,6 +16,8 @@ Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
 | Serial read loop, reopen backoff, TX writes (`internal/pump`) | implemented + unit tests |
 | CLI skeleton (`--version`, `--diagnose`, `--config`) | implemented |
 | `serialprobe` hardware diagnostic (`cmd/serialprobe`) | implemented |
+| Relay link: TLS dial, HELLO, heartbeat, reconnect (`internal/link`) | implemented + fake-relay unit tests |
+| Runtime: config, replay, live stream, TX, STATUS (`internal/config`, `internal/bridge`) | implemented + unit tests |
 | Serial open/read/write, reconnect | pending (M0 spike) |
 | TLS link, HELLO/heartbeat, relay loop | pending (M1) |
 | Config (TOML), logging, single instance | pending |
@@ -37,6 +39,18 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
   go build -trimpath -ldflags "-s -w -X main.version=0.1.0" \
   -o dist/ttypal-bridge.exe ./cmd/ttypal-bridge
 ```
+
+## Run
+
+```powershell
+copy ttypal-bridge.toml.example bridge.toml   # fill relay.url / token / device_id
+$env:TTYPAL_BRIDGE_TOKEN = "..."              # preferred over a plaintext token
+.\dist\ttypal-bridge.exe --config bridge.toml --port COM5 --baud 1500000
+```
+
+Lookup order: `--config`, then `ttypal-bridge.toml` next to the exe, then
+`%PROGRAMDATA%\ttypal\bridge.toml`. `--diagnose` prints the resolved config,
+serial settings, ports and auto-selection without connecting.
 
 ## Protocol notes
 
@@ -124,9 +138,9 @@ go run ./cmd/serialprobe --port COM5 --duration 15s --idle-timeout 2s \
 
 ## Next steps
 
-1. **M0 hardware spike**: plug a USB-UART (CP210x/CH340/FTDI), run the 1.5M
-   loopback (TX-RX shorted), verify replug recovery, DTR/RTS timing and
-   Defender behaviour. The code paths are ready; this needs the adapter.
-2. **M1 link**: TLS dial, HELLO/HELLO_ACK, heartbeat, reconnect with backoff,
-   relay stream forwarding.
-3. Config (TOML), logging, `--diagnose` details, single instance.
+1. **M0 hardware**: replug / COM renumbering and 60 min soak remain; sustained
+   1.5 M loss is accepted (see above).
+2. **M2 relay + client**: Python asyncio relay and `RemoteSerialConnection`,
+   then end-to-end `bridge ↔ relay ↔ ttypal` on COM5/COM6.
+3. **Production**: file logging, single instance, startup shortcut, code
+   signing.
