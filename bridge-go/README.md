@@ -101,6 +101,11 @@ lost bytes" acceptance. Options are an adapter with a larger FIFO
 transport (hardware serial server / USB/IP). `internal/platform` exposes
 `SetTimerResolution` so the bridge can still raise the timer at startup.
 
+**Decision (2026-12-04): accepted as an extreme-case limitation.** Sustained
+1.5 M loss on FTDI VCP is treated as a known best-effort behaviour and does not
+block M1. The bridge keeps the history ring and `GAP` marking so any loss is
+visible to the client/log; M1 (relay link) proceeds.
+
 ## serialprobe
 
 ```sh
