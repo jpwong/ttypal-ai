@@ -74,6 +74,7 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ttypal client: --share must be rw or ro")
 		return 2
 	}
+	hintRaw(*raw, stderr)
 
 	scfg := serial.DefaultConfig()
 	scfg.Port = *port
@@ -206,6 +207,12 @@ func bridgeConfigFromFlags(scfg serial.Config, relayURL, deviceID, token string,
 		return nil, nil, err
 	}
 	return &cfg, dial, nil
+}
+
+func hintRaw(raw bool, stderr io.Writer) {
+	if !raw && term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprintln(stderr, "hint: terminal detected; pass --raw to type into the device (Ctrl-] quits)")
+	}
 }
 
 func makeRaw(stderr io.Writer) func() {

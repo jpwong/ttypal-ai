@@ -91,7 +91,8 @@ loopback TCP on Windows). The socket endpoint and log path are written to
 ```sh
 ttypal status -S COM5
 ttypal send   -S COM5 --wait --prompt '# ' 'uname -a'
-ttypal ctl    -S COM5 bridge on
+ttypal ctl    -S COM5 bridge on --relay tls://relay:7443 \
+  --device tester-01/sv15 --token "$TTYPAL_BRIDGE_TOKEN"
 ttypal ctl    -S COM5 share ro
 ttypal tail   -S COM5 --last 4096
 ```
@@ -99,9 +100,10 @@ ttypal tail   -S COM5 --last 4096
 Commands: `send`, `send_wait`, `expect_send`, `expect_send_wait`, `probe`,
 `status`, `bridge on|off|status`, `share rw|ro`, `log`.
 
-`bridge on` connects the session to the configured relay; `share ro` keeps
-sharing read-only even when the remote token allows writes. Bridge traffic is
-served from the same session ring, so local viewing is never interrupted.
+Flags may appear after the `ctl` subcommand. `bridge on` can configure the
+relay at runtime (or reuse settings given at startup); `share ro` keeps sharing
+read-only even when the remote token allows writes. Bridge traffic is served
+from the same session ring, so local viewing is never interrupted.
 
 **Python status:** the legacy Python `ttypal` package is frozen. It still
 speaks the same JSON protocol on POSIX, but all new work (client, API, TUI,

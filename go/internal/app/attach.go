@@ -53,6 +53,7 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ttypal attach: --mode must be rw or ro")
 		return 2
 	}
+	hintRaw(*raw, stderr)
 
 	dial, err := link.NewTLSDialer(link.TLSConfig{
 		URL:      *relayURL,
@@ -94,6 +95,9 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		}
 		err = attachSession(ctx, conn, opts, stdout, stderr)
 		_ = conn.Close()
+		if err == nil {
+			return 0
+		}
 		if ctx.Err() != nil {
 			return 0
 		}
