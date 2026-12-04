@@ -49,6 +49,8 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		lastN       = fs.Uint64("last-n", 0, "replay this many history bytes on start (0=live only)")
 		follow      = fs.Bool("follow", true, "print RX bytes to stdout")
 		raw         = fs.Bool("raw", false, "raw console: stdin -> serial, Ctrl-] quits")
+		tuiFlag     = fs.Bool("tui", false, "force the full-screen TUI")
+		noTUI       = fs.Bool("no-tui", false, "disable the TUI and use plain follow mode")
 		duration    = fs.Duration("duration", 0, "exit after this duration (0=until Ctrl-C)")
 
 		sessionName = fs.String("session", "", "session name for discovery (default: port)")
@@ -74,7 +76,14 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ttypal client: --share must be rw or ro")
 		return 2
 	}
-	hintRaw(*raw, stderr)
+	useTUI := decideTUI(*tuiFlag, *noTUI, *raw)
+	if useTUI && !term.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Fprintln(stderr, "ttypal client: --tui requires a terminal")
+		return 1
+	}
+	if !useTUI {
+		hintRaw(*raw, stderr)
+	}
 
 	scfg := serial.DefaultConfig()
 	scfg.Port = *port
@@ -83,14 +92,25 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	scfg.PID = *pid
 	scfg.SerialNumber = *serialNum
 
-	logger := newLogger("info", stderr)
-
 	logPath, logFile, err := openLog(*logDir, scfg.Port)
 	if err != nil {
 		fmt.Fprintf(stderr, "ttypal client: %v\n", err)
 		return 1
 	}
 	defer logFile.Close()
+
+	logWriter := io.Writer(stderr)
+	if useTUI {
+		// Never write slog output to the TUI screen.
+		debugPath := strings.TrimSuffix(logPath, filepath.Ext(logPath)) + ".debug.log"
+		if f, derr := os.OpenFile(debugPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); derr == nil {
+			defer f.Close()
+			logWriter = f
+		} else {
+			logWriter = io.Discard
+		}
+	}
+	logger := newLogger("info", logWriter)
 
 	bootID := bridge.NewBootID()
 	ring := ringbuf.New(8<<20, bootID)
@@ -153,6 +173,15 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 
 	sub := sess.Subscribe(*lastN)
 	defer sess.Unsubscribe(sub)
+
+	if useTUI {
+		m := newTUIModel(sess, pub, sub, scfg.Port, scfg.Baud)
+		if err := runTUI(m); err != nil {
+			fmt.Fprintf(stderr, "ttypal client: tui: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 
 	if *raw {
 		restore := makeRaw(stderr)
@@ -262,7 +291,7 @@ func writeWithRetry(sess *session.Session, data []byte, logger *slog.Logger) {
 			return
 		}
 		if attempt == 0 {
-			logger.Warn("serial not ready, retrying write", "err", err)
+			logger.Warn("device not ready, retrying write", "err", err)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

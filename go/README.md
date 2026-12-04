@@ -22,7 +22,8 @@ Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
 | Session hub: fan-out, replay, log, gap (`internal/session`) | implemented + unit tests |
 | Client: local serial, follow, raw console, log (`ttypal client`) | implemented (hardware verified) |
 | Runtime bridge toggle + local JSON API (`internal/api`) | implemented + tests |
-| Remote attach over TLS (`ttypal attach`) | implemented + hardware verified |
+| Full-screen TUI (`internal/app/tui.go`) | implemented |
+| Remote attach over TLS (`ttypal attach`) | implemented: session/TUI/API |
 | CLI control: `send`/`tail`/`status`/`ctl` | implemented (hardware verified) |
 | Unified binary `ttypal bridge|client|relay` (`cmd/ttypal`) | all three wired |
 | Go relay: TLS, token/ACL, lease, replay, forwarding (`internal/relay`) | implemented + end-to-end unit tests (Linux support) |
@@ -64,18 +65,44 @@ serial settings, ports and auto-selection without connecting.
 ## Client
 
 ```powershell
-# follow a local serial port, write a raw log
-ttypal client --port COM5 --baud 1500000 --follow
+# TUI (default in a terminal): log view, status bar, input line
+ttypal --port COM5 --baud 1500000
 
-# interactive console: stdin -> serial, Ctrl-] quits
-ttypal client --port COM5 --baud 1500000 --raw --follow
+# plain raw console: stdin -> serial, Ctrl-] quits
+ttypal --port COM5 --baud 1500000 --raw
 
-# also publish this session to a relay (toggle at runtime via `ttypal ctl`)
-ttypal client --port COM5 --bridge \
-  --bridge-relay tls://relay.example:7443 \
-  --bridge-device tester-01/sv15 \
-  --bridge-token "$env:TTYPAL_BRIDGE_TOKEN"
+# script-friendly follow mode
+ttypal --port COM5 --baud 1500000 --no-tui --follow
 ```
+
+The bottom edit line is always available. Keystrokes go to whichever area has
+focus:
+
+- **log focus** (default): keys go straight to the device, so `Tab` completion,
+  arrows and `Ctrl-A/E` are handled by the board's shell; the echo appears in
+  the log.
+- **edit focus**: the bottom line is a local editor; `Enter` sends the line,
+  `Backspace` and history work locally.
+
+Click the log area or the bottom line to move focus (or press `Ctrl-G`). The
+mouse toolbar is clickable, so Fn/F-keys are not required:
+
+| Input | Action |
+|---|---|
+| mouse | click log/input to focus; click toolbar buttons; wheel scrolls the log |
+| `Ctrl-G` | toggle log/edit focus |
+| `Alt-B` / `F2` | toggle the bridge |
+| `Alt-S` / `F3` | toggle share `rw`/`ro` |
+| `Alt-Q` / `F10` / `Ctrl-]` | quit |
+| `PgUp` / `PgDn` | scroll; `End` returns to live |
+| log focus | all other keys (`Tab`, arrows, `Ctrl-C`, ...) go to the device |
+| edit focus | `Enter` sends; `Backspace`/history are local |
+
+The toolbar is `[Bridge ...] [Share ...] [Focus log|edit] [Clear] [Quit]`.
+
+The TUI never writes logs to the screen; diagnostics go to
+`client-*.debug.log` next to the raw log. The local API stays available while
+the TUI runs, so AI/scripts can use `ttypal send`/`tail`/`ctl` concurrently.
 
 Logs default to `%LOCALAPPDATA%\ttypal\logs` on Windows,
 `~/Library/Logs/ttypal` on macOS and `~/.local/state/ttypal/logs` on Linux.
@@ -113,14 +140,28 @@ transfers) happens in Go.
 
 ```sh
 ttypal attach --relay tls://relay.example:7443 \
-  --device tester-01/sv15 --token "$TTYPAL_REMOTE_TOKEN" --mode rw --follow
+  --device tester-01/sv15 --token "$TTYPAL_REMOTE_TOKEN" --mode rw
 
 ttypal attach ... --raw        # stdin -> remote TX, Ctrl-] quits
+ttypal attach ... --no-tui     # script-friendly follow mode
 ttypal attach ... --last-n 1048576
 ```
 
+A terminal opens the same TUI as a local session. Attach creates a local
+session hub, so the control API, `send`, `tail` and the TUI all work exactly as
+for a local port. The session name defaults to the device id with `/` replaced
+by `_` (e.g. `tester-01_sv15`):
+
+```sh
+ttypal send -S tester-01_sv15 --wait --prompt '# ' 'uname -a'
+ttypal tail -S tester-01_sv15
+```
+
 `attach` replays history first (`from_seq`/`last_n`), then follows live data;
-`--mode ro` attaches read-only. The relay enforces the single-writer lease.
+reconnects resume with `from_seq` and a `boot_id` check. `--mode ro` attaches
+read-only. Gap and serial-status markers are written into the session log and
+TUI. `F2` shows `bridge N/C` for an attach session (re-sharing is not enabled
+by default).
 
 For local testing, generate a dev CA and server certificate:
 

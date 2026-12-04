@@ -1,32 +1,30 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
-	"time"
 
+	"golang.org/x/term"
+
+	"github.com/jpwong/ttypal-ai/go/internal/api"
+	"github.com/jpwong/ttypal-ai/go/internal/bridge"
 	"github.com/jpwong/ttypal-ai/go/internal/link"
-	"github.com/jpwong/ttypal-ai/go/internal/protocol"
+	"github.com/jpwong/ttypal-ai/go/internal/remote"
+	"github.com/jpwong/ttypal-ai/go/internal/ringbuf"
+	"github.com/jpwong/ttypal-ai/go/internal/serial"
+	"github.com/jpwong/ttypal-ai/go/internal/session"
 	"github.com/jpwong/ttypal-ai/go/internal/version"
 )
 
-// fatalAttach marks ATTACH_ERR codes that must not be retried.
-type fatalAttach struct{ code, message string }
-
-func (e *fatalAttach) Error() string { return e.code + ": " + e.message }
-
-// RunAttach implements `ttypal attach`: connect to a relay as a client.
+// RunAttach implements `ttypal attach`: a remote device as a normal session
+// (TUI, raw console, follow mode and local API).
 func RunAttach(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ttypal attach", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -37,10 +35,17 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		caFile   = fs.String("ca", "", "CA bundle for the relay")
 		insecure = fs.Bool("insecure", false, "skip relay certificate verification (testing only)")
 		mode     = fs.String("mode", "rw", "attach mode: rw or ro")
-		lastN    = fs.Uint64("last-n", 0, "replay this many history bytes (0=live only)")
+		lastN    = fs.Uint64("last-n", 1<<20, "replay this many history bytes on first attach")
 		raw      = fs.Bool("raw", false, "raw console: stdin -> remote TX, Ctrl-] quits")
+		tuiFlag  = fs.Bool("tui", false, "force the full-screen TUI")
+		noTUI    = fs.Bool("no-tui", false, "disable the TUI and use plain follow mode")
 		follow   = fs.Bool("follow", true, "print remote output")
 		duration = fs.Duration("duration", 0, "exit after this duration (0=until Ctrl-C)")
+
+		sessionName = fs.String("session", "", "session name for discovery (default: device)")
+		profileName = fs.String("profile", "", "board profile for discovery")
+		noAPI       = fs.Bool("no-api", false, "disable the local control socket")
+		logDir      = fs.String("log-dir", "", "log directory")
 	)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -53,7 +58,15 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ttypal attach: --mode must be rw or ro")
 		return 2
 	}
-	hintRaw(*raw, stderr)
+
+	useTUI := decideTUI(*tuiFlag, *noTUI, *raw)
+	if useTUI && !term.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Fprintln(stderr, "ttypal attach: --tui requires a terminal")
+		return 1
+	}
+	if !useTUI {
+		hintRaw(*raw, stderr)
+	}
 
 	dial, err := link.NewTLSDialer(link.TLSConfig{
 		URL:      *relayURL,
@@ -65,244 +78,137 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	logPath, logFile, err := openLog(*logDir, "remote-"+*device)
+	if err != nil {
+		fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
+		return 1
+	}
+	defer logFile.Close()
+
+	logWriter := io.Writer(stderr)
+	if useTUI {
+		debugPath := strings.TrimSuffix(logPath, ".log") + ".debug.log"
+		if f, derr := os.OpenFile(debugPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); derr == nil {
+			defer f.Close()
+			logWriter = f
+		} else {
+			logWriter = io.Discard
+		}
+	}
+	logger := newLogger("info", logWriter)
+
+	bootID := bridge.NewBootID()
+	ring := ringbuf.New(8<<20, bootID)
+	rcfg := remote.DefaultConfig()
+	rcfg.DeviceID = *device
+	rcfg.Token = *token
+	rcfg.Mode = *mode
+	rcfg.LastN = *lastN
+	rcfg.Client = "ttypal " + version.Version
+	src := remote.New(rcfg, dial, ring, logger)
+	sess := session.New(ring, src, session.Options{LogWriter: logFile, Logger: logger})
+
+	baseCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithCancel(baseCtx)
+	defer cancel()
 	if *duration > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, *duration)
-		defer cancel()
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, *duration)
+		defer stop()
 	}
 
-	opts := attachOptions{
-		device: *device,
-		token:  *token,
-		mode:   *mode,
-		lastN:  *lastN,
-		raw:    *raw,
-		follow: *follow,
-	}
-	for {
-		if ctx.Err() != nil {
-			return 0
-		}
-		conn, err := dial(ctx)
-		if err != nil {
-			fmt.Fprintf(stderr, "ttypal attach: dial: %v\n", err)
-			if !sleepCtx(ctx, time.Second) {
-				return 0
-			}
-			continue
-		}
-		err = attachSession(ctx, conn, opts, stdout, stderr)
-		_ = conn.Close()
-		if err == nil {
-			return 0
-		}
-		if ctx.Err() != nil {
-			return 0
-		}
-		var fatal *fatalAttach
-		if errors.As(err, &fatal) {
-			fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
-			return 1
-		}
-		fmt.Fprintf(stderr, "ttypal attach: %v; reconnecting\n", err)
-		if !sleepCtx(ctx, time.Second) {
-			return 0
-		}
-	}
-}
-
-type attachOptions struct {
-	device string
-	token  string
-	mode   string
-	lastN  uint64
-	raw    bool
-	follow bool
-}
-
-type frameWriter struct {
-	mu   sync.Mutex
-	conn net.Conn
-}
-
-func (w *frameWriter) send(f protocol.Frame) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	_ = w.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	return protocol.WriteFrame(w.conn, f)
-}
-
-func attachSession(ctx context.Context, conn net.Conn, opts attachOptions, stdout, stderr io.Writer) error {
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	w := &frameWriter{conn: conn}
-
-	req := map[string]any{
-		"protocol":  protocol.Version,
-		"role":      "client",
-		"device_id": opts.device,
-		"token":     opts.token,
-		"mode":      opts.mode,
-		"from_seq":  0,
-		"last_n":    opts.lastN,
-		"client":    "ttypal " + version.Version,
-	}
-	f, err := protocol.NewJSONFrame(protocol.Attach, req)
-	if err != nil {
-		return err
-	}
-	if err := w.send(f); err != nil {
-		return err
-	}
-
-	resp, err := protocol.ReadFrame(conn)
-	if err != nil {
-		return err
-	}
-	switch resp.Type {
-	case protocol.AttachAck:
-		_ = conn.SetDeadline(time.Time{})
-	case protocol.AttachErr, protocol.Error:
-		var e struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		}
-		_ = resp.DecodeJSON(&e)
-		if e.Message == "" {
-			e.Message = "attach rejected"
-		}
-		return &fatalAttach{code: e.Code, message: e.Message}
-	default:
-		return fmt.Errorf("unexpected handshake frame %s", resp.Type)
-	}
-
-	quit := make(chan struct{})
-	var quitOnce sync.Once
-	stop := func() { quitOnce.Do(func() { close(quit) }) }
-	defer stop()
-
-	if opts.raw {
-		restore := makeRaw(stderr)
-		defer restore()
-		startAttachInput(w, quit, stop)
-	}
-
-	frames := make(chan protocol.Frame, 64)
-	readErr := make(chan error, 1)
+	fatalCh := make(chan error, 1)
 	go func() {
-		for {
-			f, err := protocol.ReadFrame(conn)
-			if err != nil {
-				readErr <- err
-				return
-			}
+		err := src.Run(ctx)
+		if err == nil || errors.Is(err, context.Canceled) {
+			return
+		}
+		var fatal *remote.FatalError
+		if errors.As(err, &fatal) {
 			select {
-			case frames <- f:
-			case <-quit:
-				return
+			case fatalCh <- err:
+			default:
 			}
+			cancel()
 		}
 	}()
+	go sess.Run(ctx)
 
-	lastRecv := time.Now()
-	heartbeat := time.NewTicker(5 * time.Second)
-	defer heartbeat.Stop()
+	pub := newPublisher(ctx, nil, serial.DefaultConfig(), ring, sess, nil, bootID, version.Version, logger, false)
+	defer pub.Close()
+
+	if !*noAPI {
+		name := *sessionName
+		if name == "" {
+			name = sanitizeName(strings.ReplaceAll(*device, "/", "_"))
+		}
+		backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
+		srv := api.New(backend, name, *profileName, src.PortName(), 0, logger)
+		if err := srv.Start(); err != nil {
+			logger.Warn("control api disabled", "err", err)
+		} else {
+			defer srv.Close()
+			logger.Info("control api ready", "socket", srv.SocketPath())
+		}
+	}
+
+	logger.Info("remote session started", "device_id", *device, "relay", *relayURL, "mode", *mode, "log", logPath)
+
+	sub := sess.Subscribe(0)
+	defer sess.Unsubscribe(sub)
+
+	if useTUI {
+		m := newTUIModel(sess, pub, sub, "remote:"+*device, 0)
+		if err := runTUI(m); err != nil {
+			fmt.Fprintf(stderr, "ttypal attach: tui: %v\n", err)
+			return 1
+		}
+		select {
+		case err := <-fatalCh:
+			fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
+			return 1
+		default:
+		}
+		return 0
+	}
+
+	if *raw {
+		restore := makeRaw(stderr)
+		defer restore()
+		startRawInput(sess, cancel, logger)
+	}
+
+	if !*follow && !*raw {
+		<-ctx.Done()
+		select {
+		case err := <-fatalCh:
+			fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
+			return 1
+		default:
+		}
+		return 0
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
-			_ = w.sendJSON(protocol.Detach, map[string]any{"reason": "client exit"})
-			return ctx.Err()
-		case <-quit:
-			_ = w.sendJSON(protocol.Detach, map[string]any{"reason": "client exit"})
-			return nil
-		case err := <-readErr:
-			return err
-		case f := <-frames:
-			lastRecv = time.Now()
-			switch f.Type {
-			case protocol.Data:
-				if !opts.follow {
-					continue
-				}
-				_, data, err := protocol.ParseDataPayload(f.Payload)
-				if err == nil {
-					if _, werr := stdout.Write(data); werr != nil {
-						return nil
-					}
-				}
-			case protocol.Gap:
-				fmt.Fprintf(stdout, "\r\n[ttypal] gap: %s\r\n", string(f.Payload))
-			case protocol.Status:
-				fmt.Fprintf(stderr, "ttypal attach: status %s\n", string(f.Payload))
-			case protocol.Error:
-				fmt.Fprintf(stderr, "ttypal attach: relay error %s\n", string(f.Payload))
-			case protocol.Heartbeat:
-				_ = w.sendJSON(protocol.HeartbeatAck, json.RawMessage(f.Payload))
-			case protocol.Bye:
-				return nil
-			}
-		case <-heartbeat.C:
-			if time.Since(lastRecv) > 15*time.Second {
-				return fmt.Errorf("heartbeat timeout")
-			}
-			if err := w.sendJSON(protocol.Heartbeat, map[string]any{"rx_seq": 0}); err != nil {
-				return err
-			}
-		}
-	}
-}
-
-func startAttachInput(w *frameWriter, quit <-chan struct{}, stop func()) {
-	go func() {
-		buf := make([]byte, 1024)
-		for {
 			select {
-			case <-quit:
-				return
+			case err := <-fatalCh:
+				fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
+				return 1
 			default:
 			}
-			n, err := os.Stdin.Read(buf)
-			if n > 0 {
-				chunk := buf[:n]
-				stopIt := false
-				if idx := bytes.IndexByte(chunk, quitByte); idx >= 0 {
-					chunk = chunk[:idx]
-					stopIt = true
-				}
-				if len(chunk) > 0 {
-					_ = w.send(protocol.Frame{Type: protocol.Tx, Payload: append([]byte(nil), chunk...)})
-				}
-				if stopIt {
-					stop()
-					return
-				}
+			return 0
+		case <-sub.Done():
+			return 0
+		case ev := <-sub.C:
+			if ev.Gap > 0 {
+				fmt.Fprintf(stdout, "\r\n[ttypal] gap: lost %d bytes\r\n", ev.Gap)
 			}
-			if err != nil {
-				return
+			if _, err := stdout.Write(ev.Data); err != nil {
+				return 0
 			}
 		}
-	}()
-}
-
-func (w *frameWriter) sendJSON(t protocol.Type, v any) error {
-	f, err := protocol.NewJSONFrame(t, v)
-	if err != nil {
-		return err
-	}
-	return w.send(f)
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
 	}
 }
-
-var _ = strings.TrimSpace
