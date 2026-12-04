@@ -1,0 +1,251 @@
+// Package pump supervises the serial port: it keeps reading RX bytes into the
+// history ring, reopens the port after errors and exposes a serialized write
+// path for TX.
+//
+// It deliberately depends on a small Port interface so the reconnect state
+// machine can be unit tested without hardware.
+package pump
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/jpwong/ttypal-ai/bridge-go/internal/ringbuf"
+)
+
+// ErrOffline is returned by Write when no serial port is currently open.
+var ErrOffline = errors.New("pump: serial port offline")
+
+// Port is the subset of serial.Port the pump needs.
+type Port interface {
+	io.ReadWriter
+	SetReadTimeout(time.Duration) error
+	Close() error
+}
+
+// Opener opens a serial port and reports the resolved name (for STATUS).
+type Opener func() (Port, string, error)
+
+// Status is the serial STATUS payload from the design (section 6.7).
+type Status struct {
+	SerialOK bool   `json:"serial_ok"`
+	Port     string `json:"port,omitempty"`
+	Error    string `json:"error,omitempty"`
+	At       int64  `json:"ts"`
+}
+
+// Config controls the read loop and reopen backoff.
+type Config struct {
+	ReadSize       int
+	ReadTimeout    time.Duration
+	ReopenDelay    time.Duration
+	MaxReopenDelay time.Duration
+}
+
+// DefaultConfig matches the design defaults: 4 KiB reads, short read timeout
+// and a bounded reopen backoff.
+func DefaultConfig() Config {
+	return Config{
+		ReadSize:       4096,
+		ReadTimeout:    100 * time.Millisecond,
+		ReopenDelay:    500 * time.Millisecond,
+		MaxReopenDelay: 5 * time.Second,
+	}
+}
+
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.ReadSize <= 0 {
+		c.ReadSize = d.ReadSize
+	}
+	if c.ReadTimeout <= 0 {
+		c.ReadTimeout = d.ReadTimeout
+	}
+	if c.ReopenDelay <= 0 {
+		c.ReopenDelay = d.ReopenDelay
+	}
+	if c.MaxReopenDelay < c.ReopenDelay {
+		c.MaxReopenDelay = c.ReopenDelay
+	}
+	return c
+}
+
+// Pump owns the serial read loop and the current port handle.
+type Pump struct {
+	open     Opener
+	ring     *ringbuf.Ring
+	cfg      Config
+	log      *slog.Logger
+	onStatus func(Status)
+
+	mu   sync.RWMutex
+	port Port
+	name string
+
+	writeMu sync.Mutex
+}
+
+// New builds a pump. onStatus and logger may be nil.
+func New(open Opener, ring *ringbuf.Ring, cfg Config, logger *slog.Logger, onStatus func(Status)) *Pump {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Pump{
+		open:     open,
+		ring:     ring,
+		cfg:      cfg.withDefaults(),
+		log:      logger,
+		onStatus: onStatus,
+	}
+}
+
+// Ring exposes the shared history ring (the relay layer replays from it).
+func (p *Pump) Ring() *ringbuf.Ring { return p.ring }
+
+// Run reads the port until ctx is cancelled. Port errors trigger a reopen with
+// exponential backoff capped at MaxReopenDelay; the ring keeps growing across
+// reconnects as long as the process lives.
+func (p *Pump) Run(ctx context.Context) error {
+	delay := p.cfg.ReopenDelay
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		port, name, err := p.open()
+		if err == nil {
+			err = port.SetReadTimeout(p.cfg.ReadTimeout)
+		}
+		if err != nil {
+			if port != nil {
+				_ = port.Close()
+			}
+			p.status(false, name, err)
+			p.log.Warn("serial open failed", "port", name, "err", err, "retry_in", delay)
+			if !sleepCtx(ctx, delay) {
+				return ctx.Err()
+			}
+			delay = nextDelay(delay, p.cfg.MaxReopenDelay)
+			continue
+		}
+
+		delay = p.cfg.ReopenDelay
+		p.setPort(port, name)
+		p.status(true, name, nil)
+		p.log.Info("serial open", "port", name)
+
+		// Closing the port is the only way to unblock a pending Read on some
+		// platforms, so tie the handle lifetime to the context.
+		stopWatch := make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = port.Close()
+			case <-stopWatch:
+			}
+		}()
+		readErr := p.readLoop(ctx, port)
+		close(stopWatch)
+
+		p.setPort(nil, "")
+		_ = port.Close()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		p.status(false, name, readErr)
+		p.log.Warn("serial read stopped", "port", name, "err", readErr)
+		if !sleepCtx(ctx, delay) {
+			return ctx.Err()
+		}
+		delay = nextDelay(delay, p.cfg.MaxReopenDelay)
+	}
+}
+
+func (p *Pump) readLoop(ctx context.Context, port Port) error {
+	buf := make([]byte, p.cfg.ReadSize)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := port.Read(buf)
+		if n > 0 {
+			p.ring.Write(buf[:n])
+		}
+		if err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			continue
+		}
+		return err
+	}
+}
+
+// Write sends TX bytes to the current port. It is serialized with respect to
+// other writers and fails fast when the port is offline; TX is never queued.
+func (p *Pump) Write(data []byte) error {
+	p.mu.RLock()
+	port := p.port
+	p.mu.RUnlock()
+	if port == nil {
+		return ErrOffline
+	}
+
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+
+	n, err := port.Write(data)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+// PortName returns the currently open port name, or "" when offline.
+func (p *Pump) PortName() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.name
+}
+
+func (p *Pump) setPort(port Port, name string) {
+	p.mu.Lock()
+	p.port = port
+	p.name = name
+	p.mu.Unlock()
+}
+
+func (p *Pump) status(ok bool, port string, err error) {
+	if p.onStatus == nil {
+		return
+	}
+	st := Status{SerialOK: ok, Port: port, At: time.Now().UnixMilli()}
+	if err != nil {
+		st.Error = err.Error()
+	}
+	p.onStatus(st)
+}
+
+func nextDelay(delay, max time.Duration) time.Duration {
+	next := delay * 2
+	if next > max {
+		return max
+	}
+	return next
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}

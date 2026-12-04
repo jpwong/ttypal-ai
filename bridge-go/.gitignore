@@ -1,0 +1,7 @@
+# serialprobe test artifacts
+loop*.bin
+rx*.bin
+recv.bin
+zero.bin
+tx_result.bin
+payload.bin
