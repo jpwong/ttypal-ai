@@ -75,30 +75,16 @@ ttypal --port COM5 --baud 1500000 --raw
 ttypal --port COM5 --baud 1500000 --no-tui --follow
 ```
 
-The bottom edit line is always available. Keystrokes go to whichever area has
-focus:
+TUI keys:
 
-- **log focus** (default): keys go straight to the device, so `Tab` completion,
-  arrows and `Ctrl-A/E` are handled by the board's shell; the echo appears in
-  the log.
-- **edit focus**: the bottom line is a local editor; `Enter` sends the line,
-  `Backspace` and history work locally.
-
-Click the log area or the bottom line to move focus (or press `Ctrl-G`). The
-mouse toolbar is clickable, so Fn/F-keys are not required:
-
-| Input | Action |
+| Key | Action |
 |---|---|
-| mouse | click log/input to focus; click toolbar buttons; wheel scrolls the log |
-| `Ctrl-G` | toggle log/edit focus |
-| `Alt-B` / `F2` | toggle the bridge |
-| `Alt-S` / `F3` | toggle share `rw`/`ro` |
-| `Alt-Q` / `F10` / `Ctrl-]` | quit |
+| `F2` / `Ctrl-B` / `Alt-B` | toggle the bridge |
+| `F3` / `Ctrl-T` / `Alt-S` | toggle share `rw`/`ro` |
+| `Enter` | send the input line |
 | `PgUp` / `PgDn` | scroll; `End` returns to live |
-| log focus | all other keys (`Tab`, arrows, `Ctrl-C`, ...) go to the device |
-| edit focus | `Enter` sends; `Backspace`/history are local |
-
-The toolbar is `[Bridge ...] [Share ...] [Focus log|edit] [Clear] [Quit]`.
+| `Ctrl-L` | clear the view |
+| `Ctrl-C` | quit (Ctrl-] in `--raw` mode) |
 
 The TUI never writes logs to the screen; diagnostics go to
 `client-*.debug.log` next to the raw log. The local API stays available while
