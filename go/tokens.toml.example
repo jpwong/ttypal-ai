@@ -1,0 +1,18 @@
+# ttypal relay token/ACL example. Install with mode 0600, owner ttypal.
+#
+# Device tokens are used by bridges (HELLO); client tokens by ttypal client
+# (ATTACH). Device patterns use path.Match syntax ("tester-01/*").
+
+[devices."tester-01/sv15"]
+token = "REPLACE_DEVICE_TOKEN"
+clients = ["alice", "bob"]
+
+[clients.alice]
+token = "REPLACE_ALICE_TOKEN"
+devices = ["tester-01/*"]
+mode = "rw"
+
+[clients.bob]
+token = "REPLACE_BOB_TOKEN"
+devices = ["tester-01/*"]
+mode = "ro"

@@ -1,0 +1,27 @@
+# ttypal relay configuration example (Linux only).
+# Install to /etc/ttypal/relay.toml and run:
+#   ttypal relay --config /etc/ttypal/relay.toml
+
+[listen]
+host = "0.0.0.0"
+port = 7443
+tls_cert = "/etc/ttypal/relay.crt"
+tls_key = "/etc/ttypal/relay.key"
+
+[auth]
+tokens_file = "/etc/ttypal/tokens.toml"
+
+[limits]
+max_frame = 65536
+client_queue_bytes = 524288
+heartbeat_s = 5
+heartbeat_timeout_s = 15
+lease_ttl_s = 30
+max_connections = 256
+max_clients_per_device = 1
+max_replay_bytes = 4194304
+
+[log]
+level = "info"
+file = "/var/log/ttypal/relay.log"
+audit = true

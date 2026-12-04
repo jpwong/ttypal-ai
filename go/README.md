@@ -19,8 +19,8 @@ Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
 | `serialprobe` hardware diagnostic (`cmd/serialprobe`) | implemented |
 | Relay link: TLS dial, HELLO, heartbeat, reconnect (`internal/link`) | implemented + fake-relay unit tests |
 | Runtime: config, replay, live stream, TX, STATUS (`internal/config`, `internal/bridge`) | implemented + unit tests |
-| Unified binary `ttypal bridge|client|relay` (`cmd/ttypal`) | bridge wired; relay/client stubs |
-| Go relay (`internal/relay`) | pending (P1, Linux only) |
+| Unified binary `ttypal bridge|client|relay` (`cmd/ttypal`) | bridge + relay wired; client stub |
+| Go relay: TLS, token/ACL, lease, replay, forwarding (`internal/relay`) | implemented + end-to-end unit tests (Linux support) |
 | Headless/TUI client (`internal/client`, `internal/tui`) | pending (P2/P4) |
 
 ## Build and test
@@ -54,6 +54,27 @@ $env:TTYPAL_BRIDGE_TOKEN = "..."              # preferred over a plaintext token
 Lookup order: `--config`, then `ttypal-bridge.toml` next to the exe, then
 `%PROGRAMDATA%\ttypal\bridge.toml`. `--diagnose` prints the resolved config,
 serial settings, ports and auto-selection without connecting.
+
+## Relay (Linux)
+
+```sh
+ttypal relay --config /etc/ttypal/relay.toml --diagnose
+ttypal relay --config /etc/ttypal/relay.toml
+```
+
+`relay.toml.example` and `tokens.toml.example` describe the format. TLS is
+mandatory; use a CA-signed certificate (or pin a self-signed CA in the bridge
+with `relay.ca_file`). Tokens are plaintext for the MVP and must be `0600`.
+
+Relay behaviour implemented so far:
+
+- bridge HELLO with per-device token, duplicate device rejection;
+- client ATTACH with token/ACL (`rw`/`ro`), single client per device, `busy`;
+- replay orchestration (`REPLAY_REQ` then `STREAM_START`), live DATA/GAP/STATUS
+  forwarding, TX and TX_ACK;
+- heartbeat/liveness deadlines, write lease with expiry (`lease_expired`),
+  `STREAM_STOP` on detach;
+- `LIST_REQ`/`LIST_RESP` filtered by the client ACL.
 
 ## Protocol notes
 
