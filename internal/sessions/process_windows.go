@@ -16,6 +16,10 @@ func terminateProcess(pid int) error {
 	if err != nil {
 		return err
 	}
+	// Windows keeps the process object - and its pid - alive while any handle
+	// is open. Stopping could never observe the exit while this handle stayed
+	// open, so release it as soon as the kill is issued.
+	defer p.Release()
 	return p.Kill()
 }
 

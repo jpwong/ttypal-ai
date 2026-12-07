@@ -103,6 +103,10 @@ func Stop(name string, pid int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		if !processAlive(pid) {
+			// A hard kill on Windows cannot run the session's cleanup, so the
+			// discovery file can outlive the process; remove it here, but only
+			// while it still belongs to this pid.
+			api.RemoveSession(name, pid)
 			return nil
 		}
 		if _, err := os.Stat(api.SessionPath(name)); os.IsNotExist(err) {
