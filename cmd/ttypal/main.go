@@ -1,0 +1,84 @@
+// Command ttypal is the serial console client, control API and remote serial
+// bridge/relay binary.
+//
+//	ttypal bridge  --config bridge.toml
+//	ttypal client  --relay tls://host:7443 --device tester-01/sv15
+//	ttypal relay   --config relay.toml          (Linux only)
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/jpwong/ttypal-ai/internal/app"
+	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"github.com/jpwong/ttypal-ai/internal/version"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+
+	arg := os.Args[1]
+	if arg == "version" || arg == "--version" || arg == "-v" {
+		fmt.Printf("ttypal %s (protocol %d)\n", version.Version, protocol.Version)
+		return
+	}
+	if arg == "help" || arg == "--help" || arg == "-h" {
+		usage()
+		return
+	}
+	// Client-first: `ttypal --port COM5 ...` is shorthand for `ttypal client ...`.
+	if strings.HasPrefix(arg, "-") {
+		os.Exit(app.RunClient(os.Args[1:], os.Stdout, os.Stderr))
+	}
+
+	var code int
+	switch arg {
+	case "bridge":
+		code = app.RunBridge(os.Args[2:], os.Stdout, os.Stderr)
+	case "client":
+		code = app.RunClient(os.Args[2:], os.Stdout, os.Stderr)
+	case "attach":
+		code = app.RunAttach(os.Args[2:], os.Stdout, os.Stderr)
+	case "relay":
+		code = app.RunRelay(os.Args[2:], os.Stdout, os.Stderr)
+	case "launch":
+		code = app.RunLaunch(os.Args[2:], os.Stdout, os.Stderr)
+	case "send":
+		code = app.RunSend(os.Args[2:], os.Stdout, os.Stderr)
+	case "tail":
+		code = app.RunTail(os.Args[2:], os.Stdout, os.Stderr)
+	case "status":
+		code = app.RunStatus(os.Args[2:], os.Stdout, os.Stderr)
+	case "ctl":
+		code = app.RunCtl(os.Args[2:], os.Stdout, os.Stderr)
+	default:
+		fmt.Fprintf(os.Stderr, "ttypal: unknown command %q\n\n", arg)
+		usage()
+		code = 2
+	}
+	os.Exit(code)
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `ttypal - serial console tool for humans and AI agents
+
+Usage:
+  ttypal client [flags]   open a local serial session (follow/raw/log/bridge)
+  ttypal attach [flags]   attach to a remote device through a relay
+  ttypal bridge [flags]   expose a local serial port through a relay
+  ttypal relay [flags]    run the relay (Linux only)
+  ttypal launch [flags]   open the local launcher UI
+  ttypal send [flags] CMD send a command to a running session
+  ttypal tail [flags]     follow a running session's log
+  ttypal status [flags]   show session/bridge status
+  ttypal ctl [flags] ...  control bridge/share on a running session
+  ttypal version          print version
+
+Run "ttypal <command> -h" for command flags.
+`)
+}

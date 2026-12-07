@@ -1,74 +1,86 @@
-# ttypal-ai
+# ttypal
 
-PyPI: `ttypal-ai` | CLI: `ttypal`, `ttypal-send`, `ttypal-tail`, `ttypal-daemon`, `ttypal-xfer`
+Serial console tool for humans and AI agents. One Go binary (`ttypal`) covers
+local serial sessions, a JSON control API, remote serial (bridge / relay /
+attach) and a clickable launcher.
 
 ## Development
 
 | Command | Description |
 |---------|-------------|
-| `make test` | Run all automated tests (Python + Go) |
-| `make test-unit` | Unit tests only (fast, no subprocess/CLI tests) |
-| `make test-e2e` | CLI e2e tests only |
-| `make test-go` | Go components only (`go vet` + `go test` in `go/`) |
-| `make install` | Editable install in venv |
-| `make build` | Build distribution packages (sdist + wheel) |
-| `make release` | Full release: version check → clean dist → build → PyPI upload → conditional cskills publish |
-| `make version` | Print current version |
+| `make test` | `go vet ./...` + `go test ./...` |
+| `make test-race` | `go test -race ./...` |
+| `make build` | build `dist/ttypal` with the version from the git tag |
+| `make install` | install to `$(PREFIX)/bin` (default `/usr/local`) |
+| `make snapshot` | local GoReleaser dry run, no upload |
+| `make release` | tagged + clean tree, publishes to GitHub Releases |
+| `make version` | print the version derived from the git tag |
 
-### Testing Workflow (MANDATORY before any commit)
+### Testing workflow (mandatory before any commit)
 
-1. **`make test`** — all tests must pass
-2. **Real machine regression** — ask user if hardware testing is possible; if yes, run relevant cases from @docs/manual-test-cases.md
-3. **Record new test cases** — when bugs or edge cases are discovered, add them to @docs/test-cases.md or @docs/manual-test-cases.md
+1. **`make test`** — vet and all unit tests must pass.
+2. **Hardware regression** — ask the user whether a board is available; if so,
+   run the relevant cases from [docs/manual-test-cases.md](docs/manual-test-cases.md).
+3. **Record new cases** — add discovered edge cases to
+   [docs/test-cases.md](docs/test-cases.md) or
+   [docs/manual-test-cases.md](docs/manual-test-cases.md).
 
-### Release Workflow
+The test packages mirror the code:
 
-1. Bump version in three places:
-   - `ttypal/__init__.py` — `__version__ = "X.Y.Z"`
-   - `pyproject.toml` — `version = "X.Y.Z"`
-   - This file — Current Version section below
-2. `make test` — all tests pass
-3. `git add -A && git commit -m "chore: bump version to X.Y.Z"`
-4. `make release` — build, upload to PyPI, publish cskills only if the skill changed
-5. `git tag vX.Y.Z && git push --tags`
-6. Go binaries (bridge / relay / client): the same tag triggers the `release-go`
-   workflow, which runs `go vet`/`go test` and publishes the archives, checksums
-   and deb/rpm packages to GitHub Releases. The Go version is injected from the
-   tag (`-X …/internal/version.Version`), so there is no Go source version to
-   bump. Dry run locally with `make snapshot-go`; release by hand with
-   `make release-go` (requires a clean, tagged tree).
+- `internal/logging` — timestamps, rotation, raw mode, concurrent writes
+- `internal/session` / `internal/ringbuf` / `internal/pump` — history and fan-out
+- `internal/api` — control protocol, prompt matching, token checks
+- `internal/app` — TUI keys, launch flow, control CLI
+- `internal/bridge` / `internal/relay` / `internal/remote` / `internal/link` — remote path
+
+## Release workflow
+
+The version is **not** stored in the source tree. GoReleaser injects it from the
+git tag with `-X github.com/jpwong/ttypal-ai/internal/version.Version=...`, so
+there is no version file to bump.
+
+1. `make test` — all checks pass.
+2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. `.github/workflows/release.yml` runs vet/test and publishes archives,
+   checksums and deb/rpm packages. `ttypal version` and `ttypal --version` then
+   print `X.Y.Z`.
+4. For a release by hand: `make release` (requires a clean tree and a tag on
+   `HEAD`).
 
 ## Conventions
 
-### Git Commits
+### Git commits
 
-Conventional Commits format: `type(scope): subject`
+Conventional Commits: `type(scope): subject`
 
 - **type**: feat, fix, refactor, docs, style, perf, test, chore, ci
-- **scope**: serial, config, socket, cli, logger, record, test, xfer, session, macro
+- **scope**: serial, config, socket, cli, logging, session, api, tui, launcher,
+  remote, relay, bridge, docs
 
-### Documentation Maintenance
+### Documentation maintenance
 
-Every feature change MUST include a documentation scan:
+Every feature change includes a documentation scan:
 
-1. Scan repo for docs referencing the changed functionality
-2. Update all affected: README.md, AGENTS.md, `.agents/skills/ttypal/SKILL.md`, `docs/*.md`
-3. New test cases → update @docs/test-cases.md
-4. New manual test scenarios → update @docs/manual-test-cases.md
+1. Scan the repo for docs describing the changed behaviour.
+2. Update `README.md`, this file, `docs/*.md` and
+   `.agents/skills/ttypal/SKILL.md` as needed.
+3. New automated cases -> [docs/test-cases.md](docs/test-cases.md).
+4. New hardware scenarios -> [docs/manual-test-cases.md](docs/manual-test-cases.md).
 
-## Documentation Index
+Keep documentation in the present tense and describe the current Go
+implementation only.
 
-- @docs/architecture.md — project structure, design decisions, known issues
-- @docs/remote-serial-design.md — 远程串口设计（Go bridge/relay/client）
-- @go/README.md — Go 组件（bridge / relay / client / TUI / launcher）使用与状态
-- @docs/go-manual.md — Go 版使用手册（安装、会话、TUI、远程串口、排错、迁移）
-- @docs/test-cases.md — automated test case descriptions
-- @docs/manual-test-cases.md — real machine test cases for regression
-- @docs/zmodem-bench.md — ZMODEM performance report
-- @docs/linux.md — Linux installation guide
-- @docs/macos.md — macOS installation guide
-- @.agents/skills/ttypal/SKILL.md — AI skill definition for serial port operations
+## Documentation index
 
-## Current Version
+- [docs/architecture.md](docs/architecture.md) — package layout and design decisions
+- [docs/manual.md](docs/manual.md) — user manual (install, sessions, TUI, API, remote)
+- [docs/remote-serial-design.md](docs/remote-serial-design.md) — relay/bridge/attach design
+- [docs/linux.md](docs/linux.md), [docs/macos.md](docs/macos.md), [docs/windows-wsl.md](docs/windows-wsl.md) — platform setup
+- [docs/test-cases.md](docs/test-cases.md) — automated test inventory
+- [docs/manual-test-cases.md](docs/manual-test-cases.md) — hardware regression cases
+- [.agents/skills/ttypal/SKILL.md](.agents/skills/ttypal/SKILL.md) — AI skill definition
 
-v0.9.4
+## Current version
+
+The release version is derived from the git tag. The next release is `v0.10.0`;
+`internal/version` only holds the `0.1.0-dev` development fallback.

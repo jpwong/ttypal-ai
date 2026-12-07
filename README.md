@@ -1,145 +1,150 @@
 # ttypal
 
-Serial port debug tool designed for both humans and AI agents.
+Serial console tool for humans and AI agents.
+
+ttypal is a single Go binary that owns a serial port, keeps a bounded history
+buffer, writes a rotating console log and serves a JSON control socket. Scripts
+and agents can send commands and read output without touching the device. The
+same binary also exposes a local port through a relay and attaches to a remote
+device over TLS.
 
 ## Features
 
-- Interactive terminal (like minicom, but better)
-- Auto-logging with timestamps and rotation
-- Terminal-safe control-byte escaping (`SO`/`SI` and other C0 bytes shown as
-  `^N`/`^O`; `--raw` disables it)
-- External command injection via Unix socket (for AI/scripts)
-- ZMODEM file transfer over serial
-- Record/replay serial sessions
-- Macro recording and playback (F1-F12 hotkeys)
-- Board config management
+- Full-screen TUI, raw console and script-friendly follow mode
+- Bounded RX history ring with gap markers
+- Rotating console log with per-line timestamps
+- JSON control API (Unix socket; loopback TCP with a per-session token on Windows)
+- Session discovery for `send` / `tail` / `status` / `ctl`
+- Remote serial: `relay` (server), `bridge` (tester PC), `attach` (developer PC)
+- Clickable launcher that becomes the client TUI in the same window
 - AI agent skill for serial debugging
 
 ## Install
 
+Prebuilt archives are published on GitHub Releases for `linux/amd64`,
+`linux/arm64`, `darwin/amd64`, `darwin/arm64` and `windows/amd64`:
+
 ```bash
-pip install ttypal-ai
+version=0.10.0
+curl -LO "https://github.com/jpwong/ttypal-ai/releases/download/v${version}/ttypal_${version}_linux_amd64.tar.gz"
+tar xzf "ttypal_${version}_linux_amd64.tar.gz"
+sudo install -m 0755 ttypal /usr/local/bin/
+sha256sum -c checksums.txt --ignore-missing
 ```
 
-Platform-specific setup:
-
-- [Linux](docs/linux.md) - Native support; serial port permissions required
-- [macOS](docs/macos.md) - Native plug-and-play support (untested)
-- [Windows](docs/windows-wsl.md) - Run through WSL2 + usbipd-win (untested)
-
-## Quick Start
-
 ```bash
-# Interactive mode
-ttypal
+# Or build from source (Go 1.22+):
+go install github.com/jpwong/ttypal-ai/cmd/ttypal@latest
 
-# Headless daemon (for AI automation)
-ttypal-daemon start -b myboard
-
-# Send commands from another process
-ttypal-send --wait "# " "uname -a"
-
-# Read recent serial output
-ttypal-tail -n 50
+# Or from a checkout:
+make build && sudo make install
 ```
 
-## Remote serial (Go components)
+Debian and RPM packages install `ttypal` to `/usr/bin`, example configs to
+`/etc/ttypal/` and an (installed but disabled) `ttypal-relay.service`.
 
-A remote serial path lives in [`go/`](go/README.md): a single Go binary that can
-expose a local serial port through an internal relay and attach to it from
-another machine, with history replay, gap markers, single-writer leases and
-token/ACL authentication.
+Platform notes: [Linux](docs/linux.md), [macOS](docs/macos.md),
+[Windows via WSL](docs/windows-wsl.md). Windows binaries are not Authenticode
+signed yet, so SmartScreen may warn.
+
+## Quick start
 
 ```bash
-cd go && go build -o dist/ttypal ./cmd/ttypal
+# Interactive TUI on a local port
+ttypal client --port /dev/ttyUSB0 --baud 115200
 
-dist/ttypal relay  --config relay.toml                  # Linux only
-dist/ttypal bridge --config ttypal-bridge.toml          # on the tester PC
-dist/ttypal attach --relay tls://relay:7443 \
+# Script-friendly follow mode; keeps running in the background
+ttypal client --port /dev/ttyUSB0 --baud 115200 --no-tui --follow &
+
+# Send a command and wait for the shell prompt
+ttypal send -S _dev_ttyUSB0 --wait --prompt '# ' 'uname -a'
+
+# Read recent output
+ttypal tail -S _dev_ttyUSB0 --last 4096
+```
+
+`ttypal --port ...` is shorthand for `ttypal client --port ...`. A session name
+defaults to the sanitized port (`/dev/ttyUSB0` -> `_dev_ttyUSB0`); pass
+`--session` to choose one.
+
+## Logging
+
+Each session writes `<log-dir>/client-<session>.log`. Lines receive a timestamp
+by default and the file rotates by size:
+
+```bash
+ttypal client --port /dev/ttyUSB0 \
+  --log-dir ~/.local/state/ttypal/logs \
+  --log-time-format '15:04:05.000' \
+  --log-rotate-mb 10 --log-keep 5
+```
+
+- `--log-timestamps=false` writes the raw byte stream (no timestamps).
+- `--log-rotate-mb 0` disables rotation.
+- `--log-keep 0` keeps every rotated archive.
+- Rotated files are named `client-<session>-<timestamp>.log`; `ttypal tail`
+  follows the active file across rotations.
+- Logs are created with mode `0600`. They can contain passwords typed at a root
+  shell, so treat them as secrets.
+
+The TUI writes diagnostics to a separate `client-<session>.debug.log` and never
+draws them on screen.
+
+## Control API
+
+Every client session exposes one newline-delimited JSON request per connection.
+The endpoint and token are written to `ttypal-<session>.session` in
+`$XDG_RUNTIME_DIR` (or `/tmp`). On POSIX the socket is `chmod 0600`; on Windows
+the loopback TCP endpoint requires the per-session token, which the CLI sends
+automatically.
+
+```bash
+ttypal status -S _dev_ttyUSB0
+ttypal send   -S _dev_ttyUSB0 --wait --prompt '# ' 'uname -a'
+ttypal ctl    -S _dev_ttyUSB0 bridge on --relay tls://relay:7443 \
+  --device tester-01/sv15 --token "$TTYPAL_BRIDGE_TOKEN"
+ttypal ctl    -S _dev_ttyUSB0 share ro
+ttypal tail   -S _dev_ttyUSB0 --last 4096
+```
+
+Commands: `send`, `send_wait`, `expect_send`, `expect_send_wait`, `probe`,
+`status`, `bridge on|off|status`, `share rw|ro`, `log`. Requests and responses
+are documented in [docs/manual.md](docs/manual.md#control-api).
+
+## Remote serial
+
+```bash
+# Relay host (Linux)
+ttypal relay --config /etc/ttypal/relay.toml
+
+# Tester PC: expose a local port outbound to the relay
+ttypal bridge --config ttypal-bridge.toml
+
+# Developer PC: attach through the relay
+ttypal attach --relay tls://relay.example:7443 \
   --device tester-01/sv15 --token "$TTYPAL_REMOTE_TOKEN"
 ```
 
-It also provides `ttypal client` (local session with a full-screen TUI and a
-local control API), `ttypal send|tail|status|ctl` and `ttypal launch`. The design
-is in [docs/remote-serial-design.md](docs/remote-serial-design.md); the user
-manual is [docs/go-manual.md](docs/go-manual.md). The Python package above
-remains the stable local tool and is not affected.
+A bridge connects outbound, so the tester PC needs no inbound port. Attach opens
+the usual local session, so the TUI, control API, `send` and `tail` work the
+same way as for a local port. Design: [docs/remote-serial-design.md](docs/remote-serial-design.md).
 
-## Terminal-safe output
+## AI agent integration
 
-Board output and log *display* are rendered through a control-byte filter. A
-stray `SO` (`0x0E`) would otherwise leave the terminal stuck in DEC Special
-Graphics; other unsafe C0 bytes and DEL are shown in caret notation (`^N`,
-`^O`, `^?`, ...). `CR`, `LF`, `TAB`, `BS`, `BEL` and `ESC` (ANSI sequences)
-pass through unchanged.
+Clone the repository and point the agent runtime at
+[`.agents/skills/ttypal/`](.agents/skills/ttypal/). The skill describes session
+discovery, serial permissions, `send`/`tail` usage and remote attach.
 
-Log files themselves are not caret-escaped, so `SO`/`SI` remain available for
-debugging. Note that the logger decodes UTF-8 with replacement; use `--record`
-when you need lossless binary capture. `ESC` is passed through by default,
-including DEC charset designations, so this is not a full sandbox for arbitrary
-binary output.
-
-Use `--raw` on `ttypal`, `ttypal-send` or `ttypal-tail` to disable caret
-escaping. `--raw` is not a lossless capture path: `ttypal-send` output may still
-have ANSI sequences/timestamps normalized by the daemon, and `ttypal-tail
---raw` can feed control bytes to the terminal again. The interactive terminal
-can enable raw mode permanently in the board config (`--no-raw` overrides it):
-
-```toml
-[terminal]
-raw = true
-```
-
-## Python API
-
-Use `TtypalClient` from Python tests and automation code to talk to a running
-`ttypal-daemon` without spawning `ttypal-send` for every operation.
-
-```python
-from ttypal.client import TtypalClient, TtypalTimeoutError
-
-serial = TtypalClient(session="myboard")
-
-try:
-    output = serial.send_wait("uname -a", prompt="# ", timeout=30)
-except TtypalTimeoutError as exc:
-    print(f"timed out via {exc.socket_path}: {exc.output}")
-else:
-    print(output)
-```
-
-Stable first-version methods:
-
-| Method | Purpose |
-|--------|---------|
-| `send(command)` | Send a command without waiting for output |
-| `send_wait(command, prompt="# ", timeout=None)` | Send a command and return output collected until prompt |
-| `expect_send(expect, command, timeout=None)` | Wait for text, then send a command |
-| `expect_send_wait(expect, command, prompt="# ", timeout=None)` | Wait for text, send a command, then wait for prompt |
-| `probe(timeout=2.0)` | Send Enter and return the current console response |
-| `request(payload, operation_timeout=None, io_timeout=None)` | Send a raw daemon protocol request |
-
-## Macros
-
-Bind command sequences to F1-F12 keys in your board config:
-
-```toml
-[macro]
-F1 = ["echo hello", "sleep 0.5", "ls -la"]
-F2 = ["reboot"]
-```
-
-Or record interactively: `Ctrl-T r` to start, `Ctrl-T s` to stop and save.
-
-## AI Agent Integration
-
-Clone this repo and point your agent runtime at the reusable skill in
-`.agents/skills/ttypal/`.
+## Development
 
 ```bash
-cd /path/to/ttypal-ai
-# Then ask your AI agent to operate the serial port with ttypal
+make test        # go vet + go test
+make build       # dist/ttypal
+make snapshot    # GoReleaser dry run
+make release     # tagged, clean tree, uploads to GitHub Releases
 ```
+
+Package layout and design decisions: [docs/architecture.md](docs/architecture.md).
 
 ## License
 

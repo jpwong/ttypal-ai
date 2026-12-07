@@ -1,8 +1,29 @@
-__pycache__/
-*.pyc
-*.egg-info/
-dist/
-build/
-*.egg
-.venv/
-.qwen/
+# build output
+/dist/
+*.exe
+*.test
+
+# local secrets and generated material: never commit these
+certs/
+*.pem
+*.key
+*.crt
+bridge.toml
+ttypal-bridge.toml
+relay.toml
+tokens.toml
+launcher.json
+*.log
+
+# serialprobe test artifacts
+loop*.bin
+rx*.bin
+recv.bin
+zero.bin
+tx_result.bin
+payload.bin
+
+# editor / OS
+.idea/
+.vscode/
+.DS_Store

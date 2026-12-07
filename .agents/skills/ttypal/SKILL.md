@@ -1,6 +1,6 @@
 ---
 name: ttypal
-description: "Operate serial ports through ttypal (Go version). Use for UART/serial console access, embedded Linux board debugging, sending commands to a board, reading recent serial output, logging in over a serial console, or attaching to a remote serial port through a relay."
+description: "Operate serial ports through ttypal. Use for UART/serial console access, embedded Linux board debugging, sending commands to a board, reading recent serial output, logging in over a serial console, or attaching to a remote serial port through a relay."
 allowed-tools: Bash(ttypal *) Bash(command -v *) Bash(ls *) Bash(lsusb *) Bash(dmesg *) Bash(stat *) Bash(id *) Bash(newgrp *) Bash(tail *) Bash(fuser *) Bash(lsof *)
 tags:
   - serial
@@ -11,13 +11,11 @@ tags:
   - remote
 ---
 
-# ttypal - Serial Console Operations for AI Agents (Go version)
+# ttypal - Serial Console Operations for AI Agents
 
 ttypal is a single Go binary that owns a serial port, keeps a history ring and a
 local log, and exposes a JSON control socket so agents and scripts can send
-commands and read output. The Python distribution (`ttypal-ai` on PyPI) is
-frozen; the Go binary is the current implementation and is distributed through
-GitHub Releases.
+commands and read output.
 
 The same binary also does remote serial: `ttypal relay` (Linux server),
 `ttypal bridge` (tester PC), `ttypal attach` (developer machine).
@@ -35,8 +33,10 @@ sudo install -m 0755 ttypal /usr/local/bin/
 sha256sum -c checksums.txt --ignore-missing
 ```
 
-`go install github.com/jpwong/ttypal-ai/go/cmd/ttypal@latest` only works once a
-`go/vX.Y.Z` tag exists; plain `vX.Y.Z` tags are the frozen Python release.
+```bash
+# Or with the Go toolchain
+go install github.com/jpwong/ttypal-ai/cmd/ttypal@latest
+```
 
 Verify before touching hardware:
 
@@ -138,7 +138,7 @@ session is not misreported as a board failure.
 
   Without `--no-tui` it opens the full-screen TUI, which is for humans.
 - **No session and the port/baud are unknown**: stop and ask the user. There are
-  no board profiles in the Go version; `--port`/`--baud` are explicit.
+  no board profiles; `--port`/`--baud` are explicit.
 - **Start fails**: inspect the session log (`ttypal status -S <session>` prints
   its path) and check who owns the port:
 
@@ -190,9 +190,9 @@ still prints the partial output.
 
 ### Prompt matching
 
-Prompt matching is substring based and, since 0.10, it ignores matches inside the
-echo of the command you just sent (`echo __DONE__` with prompt `__DONE__` waits
-for the real output).
+Prompt matching is substring based and ignores matches inside the echo of the
+command you just sent (`echo __DONE__` with prompt `__DONE__` waits for the real
+output).
 
 Good: `--prompt '~ # '`, `--prompt 'root@board:/#'`.
 Risky: `--prompt '#'` or `'# '` - broad, can match inside command output.
@@ -215,8 +215,14 @@ ttypal tail -S <session> --last 8192 --follow=false
 ```
 
 `tail` reads the log file, not the control socket, so it works even while
-another `send_wait` is running. Markers written into the stream (and therefore
-into the log) include:
+another `send_wait` is running. The active log path stays stable across
+rotation, so `tail` keeps following.
+
+Log lines carry a timestamp by default (`[2006-01-02 15:04:05.000] `). Start the
+session with `--log-timestamps=false` when byte-exact output is required. Log
+rotation is controlled by `--log-rotate-mb` and `--log-keep`.
+
+Markers written into the stream (and therefore into the log) include:
 
 - `[ttypal] gap: lost N bytes` - local ring overflow or a slow reader
 - `[ttypal] remote gap: lost N bytes (seq a-b)` - relay or bridge gap
@@ -291,11 +297,9 @@ local. The mouse toolbar is clickable.
 
 ## Known limitations
 
-- Sustained 1.5 Mbaud on FTDI VCP can lose bytes on Windows (documented in
-  `go/README.md`). Lower baud rates or a larger-FIFO adapter help. Loss is
-  reported as a gap marker, not silently dropped.
-- No ZMODEM/`xfer` in the Go version. Use TFTP/SCP or the Python frozen release
-  if file transfer over serial is required.
+- Sustained 1.5 Mbaud on FTDI VCP can lose bytes on Windows. Lower baud rates or
+  a larger-FIFO adapter help. Loss is reported as a gap marker, not silently
+  dropped.
 - One client per relay device; no multi-consumer fan-out.
 - macOS has no USB metadata (the upstream enumerator lacks a darwin build), so
   `--port auto` does not work there; pass the device explicitly.
@@ -312,4 +316,4 @@ local. The mouse toolbar is clickable.
   and board state.
 - Never assume the serial console is trusted: it may be a root shell.
 
-Human-oriented manual: `docs/go-manual.md`.
+Human-oriented manual: `docs/manual.md`.

@@ -1,0 +1,43 @@
+# ttypal bridge configuration example.
+# Copy next to ttypal.exe (or to %PROGRAMDATA%\ttypal\bridge.toml) and fill in
+# the relay URL, device token and device id.
+
+[relay]
+url = "tls://ttypal-relay.corp.example:7443"
+# Prefer the TTYPAL_BRIDGE_TOKEN environment variable over a plaintext file.
+token = "REPLACE_ME"
+device_id = "tester-01/sv15"
+ca_file = "C:\\ProgramData\\ttypal\\corp-ca.pem"
+# server_name = "ttypal-relay.corp.example"
+# insecure = false   # testing only
+
+[serial]
+port = "auto"        # "auto" picks exactly one USB serial port
+# vid = "0403"
+# pid = "6010"
+# serial_number = "GGGGGGGGB"
+baud = 1500000
+data_bits = 8
+parity = "none"
+stop_bits = 1
+flow = "none"        # MVP is 3-wire, no RTS/CTS
+dtr = false
+rts = false
+
+[buffer]
+history_bytes = 8388608
+# send_queue_bytes is reserved and ignored: the bridge streams from the ring.
+max_data_bytes = 16384
+max_replay_bytes = 4194304
+
+[reconnect]
+min_delay_ms = 500
+max_delay_ms = 30000
+heartbeat_s = 5
+heartbeat_timeout_s = 15
+
+[log]
+dir = "%LOCALAPPDATA%\\ttypal\\logs"
+level = "info"
+max_size_mb = 10
+max_files = 5

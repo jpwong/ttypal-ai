@@ -1,17 +1,16 @@
-# GoReleaser configuration for the Go components (bridge / relay / client).
+# GoReleaser configuration.
 #
-#   make snapshot-go     # local dry run, no upload
-#   make release-go      # needs a clean tree + a pushed tag; uploads to GitHub
+#   make snapshot        # local dry run, no upload
+#   make release         # needs a clean tree + a pushed tag; uploads to GitHub
 #
-# The version is injected from the git tag (v0.10.0 -> 0.10.0), so the Go tree
-# has no version number to bump: see AGENTS.md "Release Workflow".
+# The version is injected from the git tag (v0.10.0 -> 0.10.0), so the tree has
+# no version number to bump: see AGENTS.md "Release Workflow".
 version: 2
 
 project_name: ttypal
 
 builds:
   - id: ttypal
-    dir: ./go
     main: ./cmd/ttypal
     binary: ttypal
     env:
@@ -20,7 +19,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X github.com/jpwong/ttypal-ai/go/internal/version.Version={{ .Version }}
+      - -X github.com/jpwong/ttypal-ai/internal/version.Version={{ .Version }}
     goos:
       - linux
       - darwin
@@ -28,23 +27,6 @@ builds:
     goarch:
       - amd64
       - arm64
-
-  # Legacy name kept for the tester instructions and older shortcuts.
-  - id: ttypal-bridge
-    dir: ./go
-    main: ./cmd/ttypal-bridge
-    binary: ttypal-bridge
-    env:
-      - CGO_ENABLED=0
-    flags:
-      - -trimpath
-    ldflags:
-      - -s -w
-      - -X github.com/jpwong/ttypal-ai/go/internal/version.Version={{ .Version }}
-    goos:
-      - windows
-    goarch:
-      - amd64
 
 archives:
   - id: default
@@ -58,10 +40,10 @@ archives:
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
     files:
       - LICENSE
-      - go/README.md
-      - go/ttypal-bridge.toml.example
-      - go/relay.toml.example
-      - go/tokens.toml.example
+      - README.md
+      - ttypal-bridge.toml.example
+      - relay.toml.example
+      - tokens.toml.example
 
 checksum:
   name_template: checksums.txt
@@ -75,8 +57,8 @@ nfpms:
     homepage: https://github.com/jpwong/ttypal-ai
     maintainer: ttypal
     description: |-
-      Remote serial bridge, relay and client for ttypal.
-      Provides `ttypal relay` for a Linux relay host.
+      Serial console tool for humans and AI agents.
+      Includes a local client, remote serial bridge/relay and control API.
     license: MIT
     formats:
       - deb
@@ -85,11 +67,11 @@ nfpms:
     builds:
       - ttypal
     contents:
-      - src: go/relay.toml.example
+      - src: relay.toml.example
         dst: /etc/ttypal/relay.toml.example
-      - src: go/tokens.toml.example
+      - src: tokens.toml.example
         dst: /etc/ttypal/tokens.toml.example
-      - src: go/packaging/ttypal-relay.service
+      - src: packaging/ttypal-relay.service
         dst: /usr/lib/systemd/system/ttypal-relay.service
 
 release:
