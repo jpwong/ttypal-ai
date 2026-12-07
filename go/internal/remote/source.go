@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand"
 	"net"
 	"sync"
 	"time"
@@ -19,6 +20,10 @@ import (
 
 // ErrOffline is returned by Write when the relay connection is down.
 var ErrOffline = errors.New("remote: offline")
+
+// ErrReadOnly is returned by Write when the attachment may not write: either
+// the attach mode is ro, or the relay revoked the write lease.
+var ErrReadOnly = errors.New("remote: read-only")
 
 // FatalError means the relay rejected the client and retrying cannot help.
 type FatalError struct {
@@ -67,6 +72,12 @@ type Source struct {
 	lastSeq  uint64
 	lastBoot string
 	serialOK bool
+	writable bool
+
+	// gapSeen suppresses the client's own gap marker for the DATA frame that
+	// follows a GAP frame, so one loss is reported once. It is only touched by
+	// the session goroutine.
+	gapSeen bool
 
 	updates chan struct{}
 }
@@ -96,11 +107,12 @@ func New(cfg Config, dial link.Dialer, ring *ringbuf.Ring, logger *slog.Logger) 
 		cfg.HandshakeTimeout = d.HandshakeTimeout
 	}
 	return &Source{
-		cfg:     cfg,
-		dial:    dial,
-		ring:    ring,
-		log:     logger,
-		updates: make(chan struct{}, 1),
+		cfg:      cfg,
+		dial:     dial,
+		ring:     ring,
+		log:      logger,
+		writable: cfg.Mode == "rw",
+		updates:  make(chan struct{}, 1),
 	}
 }
 
@@ -115,13 +127,18 @@ func (s *Source) notify() {
 	}
 }
 
-// Write sends TX bytes; TX is never queued across reconnects.
+// Write sends TX bytes; TX is never queued across reconnects. A read-only
+// attachment (mode ro, or a revoked write lease) fails fast instead of writing
+// into a black hole.
 func (s *Source) Write(p []byte) error {
 	s.mu.Lock()
-	w := s.writer
+	w, writable := s.writer, s.writable
 	s.mu.Unlock()
 	if w == nil {
 		return ErrOffline
+	}
+	if !writable {
+		return ErrReadOnly
 	}
 	return w.send(protocol.Frame{Type: protocol.Tx, Payload: append([]byte(nil), p...)})
 }
@@ -136,7 +153,7 @@ func (s *Source) Run(ctx context.Context) error {
 		conn, err := s.dial(ctx)
 		if err != nil {
 			s.log.Warn("relay dial failed", "err", err, "retry_in", backoff)
-			if !sleep(ctx, backoff) {
+			if !sleep(ctx, jitter(backoff)) {
 				return ctx.Err()
 			}
 			backoff = nextBackoff(backoff, s.cfg.MaxBackoff)
@@ -154,7 +171,9 @@ func (s *Source) Run(ctx context.Context) error {
 			return err
 		}
 		s.log.Warn("remote session ended", "err", err, "retry_in", backoff)
-		if !sleep(ctx, backoff) {
+		// Make the outage visible in the log/TUI instead of leaving a frozen view.
+		s.writeMarker("\r\n[ttypal] remote disconnected; reconnecting\r\n")
+		if !sleep(ctx, jitter(backoff)) {
 			return ctx.Err()
 		}
 		backoff = nextBackoff(backoff, s.cfg.MaxBackoff)
@@ -199,6 +218,8 @@ func (s *Source) session(ctx context.Context, conn net.Conn) error {
 	var ack struct {
 		BootID string `json:"boot_id"`
 		Reset  bool   `json:"reset"`
+		// Pointer so an absent field is not mistaken for "serial is broken".
+		SerialOK *bool `json:"serial_ok"`
 	}
 	switch resp.Type {
 	case protocol.AttachAck:
@@ -228,6 +249,15 @@ func (s *Source) session(ctx context.Context, conn net.Conn) error {
 	if ack.Reset {
 		s.writeMarker("\r\n[ttypal] remote stream reset (boot changed)\r\n")
 	}
+	if ack.SerialOK != nil && !*ack.SerialOK {
+		s.writeMarker("\r\n[ttypal] remote serial error\r\n")
+	}
+	s.mu.Lock()
+	if ack.SerialOK != nil {
+		s.serialOK = *ack.SerialOK
+	}
+	s.writable = s.cfg.Mode == "rw"
+	s.mu.Unlock()
 
 	frames := make(chan protocol.Frame, 64)
 	readErr := make(chan error, 1)
@@ -270,6 +300,31 @@ func (s *Source) session(ctx context.Context, conn net.Conn) error {
 				if err != nil {
 					continue
 				}
+				s.mu.Lock()
+				last, lastBoot := s.lastSeq, s.lastBoot
+				s.mu.Unlock()
+
+				// De-duplicate and detect holes by sequence number (design
+				// section 5.5). Detection only applies once we hold a position
+				// in this boot: the first chunk of a session (or of a new boot)
+				// is accepted as-is.
+				if lastBoot == ack.BootID && last > 0 {
+					if seq > last && !s.gapSeen {
+						s.writeMarker(fmt.Sprintf("\r\n[ttypal] remote gap: lost %d bytes (seq %d-%d)\r\n",
+							seq-last, last, seq))
+					}
+					if seq < last {
+						skip := last - seq
+						if skip >= uint64(len(data)) {
+							s.gapSeen = false
+							continue
+						}
+						data = data[skip:]
+						seq = last
+					}
+				}
+				s.gapSeen = false
+
 				s.ring.Write(data)
 				s.notify()
 				s.mu.Lock()
@@ -285,15 +340,31 @@ func (s *Source) session(ctx context.Context, conn net.Conn) error {
 				_ = f.DecodeJSON(&gap)
 				s.writeMarker(fmt.Sprintf("\r\n[ttypal] remote gap: lost %d bytes (seq %d-%d)\r\n",
 					gap.LostBytes, gap.OldestSeq, gap.NewestSeq))
-				s.mu.Lock()
-				s.lastSeq = gap.NewestSeq
-				s.mu.Unlock()
+				// lastSeq is deliberately NOT advanced: a bridge GAP reports the
+				// ring bounds, not the gap bounds, so jumping ahead would
+				// silently skip replay data that is still on its way.
+				s.gapSeen = true
 			case protocol.Status:
 				s.updateStatus(f.Payload)
 			case protocol.Error:
-				s.log.Warn("relay error", "payload", string(f.Payload))
+				var e struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				}
+				_ = f.DecodeJSON(&e)
+				s.log.Warn("relay error", "code", e.Code, "message", e.Message)
+				// Errors must reach the user, not just the debug log.
+				s.writeMarker(fmt.Sprintf("\r\n[ttypal] remote error: %s: %s\r\n", e.Code, e.Message))
+				// Only a revoked lease downgrades the session for good: a
+				// bridge-side read_only (local share) can be switched back.
+				if e.Code == "lease_expired" {
+					s.mu.Lock()
+					s.writable = false
+					s.mu.Unlock()
+				}
 			case protocol.Heartbeat:
-				_ = w.sendJSON(protocol.HeartbeatAck, json.RawMessage(f.Payload))
+				// Echo verbatim so a malformed payload cannot break the session.
+				_ = w.send(protocol.Frame{Type: protocol.HeartbeatAck, Payload: f.Payload})
 			case protocol.Bye:
 				return fmt.Errorf("relay closed the session")
 			}
@@ -301,7 +372,10 @@ func (s *Source) session(ctx context.Context, conn net.Conn) error {
 			if time.Since(lastRecv) > s.cfg.HeartbeatTimeout {
 				return fmt.Errorf("heartbeat timeout")
 			}
-			if err := w.sendJSON(protocol.Heartbeat, map[string]any{"rx_seq": s.lastSeq}); err != nil {
+			s.mu.Lock()
+			rxSeq := s.lastSeq
+			s.mu.Unlock()
+			if err := w.sendJSON(protocol.Heartbeat, map[string]any{"rx_seq": rxSeq}); err != nil {
 				return err
 			}
 		}
@@ -371,6 +445,15 @@ func nextBackoff(cur, max time.Duration) time.Duration {
 		return max
 	}
 	return next
+}
+
+// jitter spreads reconnects so many clients do not stampede a restarted relay.
+func jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	half := d / 2
+	return half + time.Duration(rand.Int63n(int64(half)+1))
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

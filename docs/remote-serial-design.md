@@ -5,6 +5,13 @@
 - **范围**：测试员 Windows 机器上的串口，经内网 relay，供开发机上的 ttypal 远程查看和操作
 - **相关**：`docs/architecture.md`、`docs/test-cases.md`、`docs/manual-test-cases.md`、`AGENTS.md`
 
+> **实现状态（2026-12-04）**：本文是原始设计稿。实际实现把 **relay 与 client 也用 Go 写**，
+> 统一进 `ttypal` 单二进制（`ttypal bridge|relay|client|attach|launch`），Python 客户端已冻结。
+> 因此第 0/4/7/9/16 节描述的 “Python asyncio relay / Python `RemoteSerialConnection` /
+> `ttypal-remote` 入口 / `bridge-go/` 目录” 与现状不符，协议（第 6 节）、缓冲与回放
+> （第 5.3/5.5、8.3 节）、租约与单写者（第 5.4、7.3 节）仍然有效。
+> 实际行为、已实现/未实现清单以 `go/README.md` 为准；两者冲突时以 `go/README.md` 为准。
+
 ---
 
 ## 0. 决策摘要

@@ -5,3 +5,19 @@ recv.bin
 zero.bin
 tx_result.bin
 payload.bin
+
+# build output
+/dist/
+*.exe
+
+# local secrets and generated material: never commit these
+certs/
+*.pem
+*.key
+*.crt
+bridge.toml
+ttypal-bridge.toml
+relay.toml
+tokens.toml
+launcher.json
+*.log

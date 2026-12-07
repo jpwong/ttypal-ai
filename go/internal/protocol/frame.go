@@ -112,13 +112,23 @@ var ErrFrameTooLarge = errors.New("protocol: frame too large")
 // ReadFrame reads exactly one frame from r. It handles partial reads, so it is
 // safe to call against a TCP/TLS stream.
 func ReadFrame(r io.Reader) (Frame, error) {
+	return ReadFrameLimit(r, MaxPayload)
+}
+
+// ReadFrameLimit is ReadFrame with an explicit payload ceiling, so a peer
+// cannot make the reader allocate more than the configured limit. Values
+// outside (0, MaxPayload] fall back to MaxPayload.
+func ReadFrameLimit(r io.Reader, maxPayload int) (Frame, error) {
+	if maxPayload <= 0 || maxPayload > MaxPayload {
+		maxPayload = MaxPayload
+	}
 	var hdr [HeaderSize]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return Frame{}, err
 	}
 	length := binary.BigEndian.Uint32(hdr[2:])
-	if length > MaxPayload {
-		return Frame{}, fmt.Errorf("%w: %d > %d", ErrFrameTooLarge, length, MaxPayload)
+	if length > uint32(maxPayload) {
+		return Frame{}, fmt.Errorf("%w: %d > %d", ErrFrameTooLarge, length, maxPayload)
 	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(r, payload); err != nil {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -61,7 +62,8 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		bridgeOn       = fs.Bool("bridge", false, "publish this session to a relay")
 		bridgeRelay    = fs.String("bridge-relay", "", "relay URL for --bridge (tls://host:port)")
 		bridgeDevice   = fs.String("bridge-device", "", "device id for --bridge")
-		bridgeToken    = fs.String("bridge-token", "", "device token for --bridge")
+		bridgeToken    = fs.String("bridge-token", "", "device token for --bridge (default: $TTYPAL_BRIDGE_TOKEN)")
+		bridgeCA       = fs.String("bridge-ca", "", "CA bundle for --bridge")
 		bridgeInsecure = fs.Bool("bridge-insecure", false, "skip relay certificate verification (testing only)")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -103,7 +105,7 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	if useTUI {
 		// Never write slog output to the TUI screen.
 		debugPath := strings.TrimSuffix(logPath, filepath.Ext(logPath)) + ".debug.log"
-		if f, derr := os.OpenFile(debugPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); derr == nil {
+		if f, derr := os.OpenFile(debugPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); derr == nil {
 			defer f.Close()
 			logWriter = f
 		} else {
@@ -114,12 +116,20 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 
 	bootID := bridge.NewBootID()
 	ring := ringbuf.New(8<<20, bootID)
+	// The pump is created before the publisher exists, so status callbacks go
+	// through an atomic pointer to the publisher that forwards them to the
+	// bridge runtime (and remembers the latest state for a later start).
+	var pubRef atomic.Pointer[publisher]
 	dev := pump.New(
 		func() (pump.Port, string, error) { return serial.OpenNamed(scfg) },
 		ring,
 		pump.DefaultConfig(),
 		logger,
-		nil,
+		func(st pump.Status) {
+			if p := pubRef.Load(); p != nil {
+				p.OnSerialStatus(st)
+			}
+		},
 	)
 	sess := session.New(ring, dev, session.Options{
 		LogWriter: logFile,
@@ -139,12 +149,17 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	go func() { _ = dev.Run(ctx) }()
 	go sess.Run(ctx)
 
-	bcfg, dial, err := bridgeConfigFromFlags(scfg, *bridgeRelay, *bridgeDevice, *bridgeToken, *bridgeInsecure)
+	bridgeTokenVal := *bridgeToken
+	if bridgeTokenVal == "" {
+		bridgeTokenVal = os.Getenv(config.TokenEnv)
+	}
+	bcfg, dial, err := bridgeConfigFromFlags(scfg, *bridgeRelay, *bridgeDevice, bridgeTokenVal, *bridgeCA, *bridgeInsecure)
 	if err != nil {
 		fmt.Fprintf(stderr, "ttypal client: %v\n", err)
 		return 1
 	}
 	pub := newPublisher(ctx, bcfg, scfg, ring, sess, dial, bootID, version.Version, logger, *share == "ro")
+	pubRef.Store(pub)
 	defer pub.Close()
 
 	if *bridgeOn {
@@ -160,7 +175,9 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 			name = sanitizeName(scfg.Port)
 		}
 		backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
-		srv := api.New(backend, name, *profileName, scfg.Port, scfg.Baud, logger)
+		// Pass an empty port so the backend reports the resolved device name
+		// instead of the literal "auto".
+		srv := api.New(backend, name, *profileName, "", scfg.Baud, logger)
 		if err := srv.Start(); err != nil {
 			logger.Warn("control api disabled", "err", err)
 		} else {
@@ -211,8 +228,8 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func bridgeConfigFromFlags(scfg serial.Config, relayURL, deviceID, token string, insecure bool) (*config.Config, link.Dialer, error) {
-	if relayURL == "" && deviceID == "" && token == "" {
+func bridgeConfigFromFlags(scfg serial.Config, relayURL, deviceID, token, caFile string, insecure bool) (*config.Config, link.Dialer, error) {
+	if relayURL == "" && deviceID == "" && token == "" && caFile == "" {
 		return nil, nil, nil
 	}
 	if relayURL == "" || deviceID == "" || token == "" {
@@ -223,6 +240,7 @@ func bridgeConfigFromFlags(scfg serial.Config, relayURL, deviceID, token string,
 	cfg.Relay.URL = relayURL
 	cfg.Relay.DeviceID = deviceID
 	cfg.Relay.Token = token
+	cfg.Relay.CAFile = caFile
 	cfg.Relay.Insecure = insecure
 	if err := cfg.Validate(); err != nil {
 		return nil, nil, err
@@ -270,7 +288,11 @@ func startRawInput(sess *session.Session, cancel context.CancelFunc, logger *slo
 					quit = true
 				}
 				if len(chunk) > 0 {
-					writeWithRetry(sess, chunk, logger)
+					// TX is never buffered or replayed: a command that cannot go
+					// out now must fail, not arrive seconds later.
+					if err := sess.Write(chunk); err != nil {
+						logger.Error("serial write failed", "bytes", len(chunk), "err", err)
+					}
 				}
 				if quit {
 					cancel()
@@ -284,30 +306,18 @@ func startRawInput(sess *session.Session, cancel context.CancelFunc, logger *slo
 	}()
 }
 
-func writeWithRetry(sess *session.Session, data []byte, logger *slog.Logger) {
-	for attempt := 0; attempt < 40; attempt++ {
-		err := sess.Write(data)
-		if err == nil {
-			return
-		}
-		if attempt == 0 {
-			logger.Warn("device not ready, retrying write", "err", err)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	logger.Error("serial write failed", "bytes", len(data))
-}
-
 func openLog(dir, port string) (string, *os.File, error) {
 	if dir == "" {
 		dir = defaultLogDir()
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// Console logs can contain passwords typed at a root shell: keep them
+	// owner-only.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", nil, fmt.Errorf("create log dir: %w", err)
 	}
 	name := fmt.Sprintf("client-%s-%s.log", sanitizeName(port), time.Now().Format("20060102-150405"))
 	path := filepath.Join(dir, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return "", nil, fmt.Errorf("open log: %w", err)
 	}
@@ -358,15 +368,9 @@ type clientBackend struct {
 	pub     *publisher
 }
 
-func (b *clientBackend) Write(p []byte) error {
-	for attempt := 0; attempt < 20; attempt++ {
-		if err := b.sess.Write(p); err == nil {
-			return nil
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return b.sess.Write(p)
-}
+// Write forwards TX once. Retrying would deliver a command seconds after the
+// user typed it, which the design explicitly rejects.
+func (b *clientBackend) Write(p []byte) error { return b.sess.Write(p) }
 
 func (b *clientBackend) Stats() ringbuf.Stats { return b.sess.Stats() }
 func (b *clientBackend) PortName() string     { return b.sess.PortName() }

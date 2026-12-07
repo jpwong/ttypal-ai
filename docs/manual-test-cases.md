@@ -190,3 +190,28 @@
 
 备注：Session 功能全部验证通过，26 个测例中 25 个通过，2 个因环境限制跳过
 ```
+
+---
+
+## Go 组件（`go/`，实机）
+
+前置：`cd go && go build -o dist/ttypal ./cmd/ttypal`；板子串口已知（例如 `/dev/ttyUSB3`）。
+
+| # | 测试点 | 命令 | 预期结果 |
+|---|--------|------|----------|
+| G01 | 本地会话 + TUI | `ttypal client --port /dev/ttyUSB3 --baud 1500000` | 进入 TUI；日志焦点下按键直达设备，编辑框可输入含空格的命令 |
+| G02 | 编辑框空格 | 在编辑焦点输入 `uname -a` 回车 | 板子收到完整命令（不是 `uname-a`） |
+| G03 | 二进制输出不冻结 | 板子执行 `head -c 64 /dev/urandom` | TUI 继续刷新，不卡死 |
+| G04 | 本地 API + 长等待 | `ttypal send -S ttyUSB3 --wait --prompt '# ' --timeout 30 'sleep 15; echo done'` | 30s 内返回结果（不会在 10s 处丢失响应） |
+| G05 | tail 跟得上 | `ttypal client --no-tui` 后 `ttypal tail -S ttyUSB3` | 1.5 Mbaud 突发输出不落后 |
+| G06 | relay 端到端 | `ttypal relay --config relay.toml` + `ttypal client --bridge …` + `ttypal attach --relay … --device …` | attach 先回放历史再直播；`uname -a` 可交互 |
+| G07 | 只读 attach | `ttypal attach … --mode ro` 后 `ttypal send -S <session> 'reboot'` | 返回 `remote: read-only`，板子无动作 |
+| G08 | 租约过期 | attach rw 后停止心跳（杀掉 attach） | relay 记录 `lease_expire`，设备释放 |
+| G09 | 重复 device_id | 两个 bridge 用同一 device_id | 第二个收到 `duplicate` 并退出 |
+| G10 | 未知设备 | `ttypal attach --device typo/name` | 立即报 `not_found`，不无限重连 |
+| G11 | relay 连接上限 | `limits.max_connections = 1` 后开第二个连接 | 第二个连接收到 `ERROR limit` |
+| G12 | bridge 离线/恢复 | `ttypal ctl -S … bridge off` 后 attach，再 `bridge on` | `offline` → 恢复后历史 + 直播 |
+| G13 | 本地只读分享 | `ttypal ctl -S … share ro` 后远端 rw 客户端敲键 | 远端日志出现 `remote error: read_only`，不再静默 |
+| G14 | 断线重连 | 重启 relay | 客户端/bridge 自动重连，日志出现 reconnecting marker |
+| G15 | 拔插串口 | 拔掉 USB-UART 再插回 | pump 重开；远端收到 STATUS marker，`serial_ok` 变化可见 |
+| G16 | 启动器 | `ttypal launch` → 选串口 → 启动 TUI | 同一窗口进入 TUI；`←/→` 在首个选项不崩溃 |

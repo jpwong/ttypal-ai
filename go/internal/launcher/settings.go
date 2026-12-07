@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Settings is the launcher form, persisted between runs.
@@ -18,6 +19,7 @@ type Settings struct {
 	Relay         string `json:"relay"`
 	Device        string `json:"device"`
 	Token         string `json:"token"`
+	CAFile        string `json:"ca_file,omitempty"`
 	Insecure      bool   `json:"insecure"`
 	Share         string `json:"share"` // rw | ro
 	LastN         uint64 `json:"last_n,omitempty"`
@@ -43,18 +45,21 @@ func SettingsPath() (string, error) {
 	return filepath.Join(dir, "ttypal", "launcher.json"), nil
 }
 
-// LoadSettings reads the saved settings or returns defaults.
-func LoadSettings() Settings {
+// LoadSettings reads the saved settings or returns defaults. A corrupt file is
+// reported so the user knows their settings were not applied.
+func LoadSettings() (Settings, error) {
 	s := DefaultSettings()
 	path, err := SettingsPath()
 	if err != nil {
-		return s
+		return s, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return s
+		return s, nil
 	}
-	_ = json.Unmarshal(data, &s)
+	if err := json.Unmarshal(data, &s); err != nil {
+		return DefaultSettings(), fmt.Errorf("launcher: %s is corrupt: %w", path, err)
+	}
 	if s.Port == "" {
 		s.Port = "auto"
 	}
@@ -67,10 +72,12 @@ func LoadSettings() Settings {
 	if s.Share == "" {
 		s.Share = "rw"
 	}
-	return s
+	return s, nil
 }
 
-// SaveSettings persists the form with owner-only permissions.
+// SaveSettings persists the form with owner-only permissions. POSIX modes do
+// not apply on Windows, where the file inherits %APPDATA% ACLs, so the token
+// stored here is only as protected as the user profile.
 func SaveSettings(s Settings) error {
 	path, err := SettingsPath()
 	if err != nil {
@@ -88,7 +95,7 @@ func SaveSettings(s Settings) error {
 
 // Validate checks the fields needed to start a session.
 func (s Settings) Validate() error {
-	if s.Port == "" {
+	if strings.TrimSpace(s.Port) == "" {
 		return fmt.Errorf("串口不能为空")
 	}
 	if s.Baud <= 0 {
@@ -100,8 +107,11 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("未知模式 %q", s.Mode)
 	}
 	if s.Bridge {
-		if s.Relay == "" || s.Device == "" || s.Token == "" {
+		if strings.TrimSpace(s.Relay) == "" || strings.TrimSpace(s.Device) == "" || strings.TrimSpace(s.Token) == "" {
 			return fmt.Errorf("开启 bridge 需要 relay、device 和 token")
+		}
+		if !strings.HasPrefix(s.Relay, "tls://") {
+			return fmt.Errorf("relay 必须以 tls:// 开头")
 		}
 		if s.Share != "rw" && s.Share != "ro" {
 			return fmt.Errorf("share 必须是 rw 或 ro")

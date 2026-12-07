@@ -87,8 +87,13 @@ type Pump struct {
 	port Port
 	name string
 
-	writeMu sync.Mutex
-	wake    chan struct{}
+	// ioMu serialises port.Write against port.Close. The serial library has no
+	// write timeout and its Read/Write are not safe against a concurrent Close
+	// (Windows reads the handle without a lock, Unix can write to a recycled
+	// fd), so a close never happens while a write is in flight.
+	ioMu sync.Mutex
+
+	wake chan struct{}
 }
 
 // New builds a pump. onStatus and logger may be nil.
@@ -152,21 +157,12 @@ func (p *Pump) Run(ctx context.Context) error {
 		p.status(true, name, nil)
 		p.log.Info("serial open", "port", name)
 
-		// Closing the port is the only way to unblock a pending Read on some
-		// platforms, so tie the handle lifetime to the context.
-		stopWatch := make(chan struct{})
-		go func() {
-			select {
-			case <-ctx.Done():
-				_ = port.Close()
-			case <-stopWatch:
-			}
-		}()
+		// Cancellation is observed by readLoop through the read timeout, so no
+		// second goroutine closes the handle underneath a pending Read/Write.
 		readErr := p.readLoop(ctx, port)
-		close(stopWatch)
 
 		p.setPort(nil, "")
-		_ = port.Close()
+		p.closePort(port)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -177,6 +173,18 @@ func (p *Pump) Run(ctx context.Context) error {
 		}
 		delay = nextDelay(delay, p.cfg.MaxReopenDelay)
 	}
+}
+
+// closePort closes port unless a write is still in flight. Skipping the close
+// leaks one handle in that pathological case, which is preferable to racing the
+// driver: the fd is not reused, so no bytes can reach the wrong descriptor.
+func (p *Pump) closePort(port Port) {
+	if !p.ioMu.TryLock() {
+		p.log.Warn("serial write still in flight; leaving port handle open", "port", p.PortName())
+		return
+	}
+	defer p.ioMu.Unlock()
+	_ = port.Close()
 }
 
 func (p *Pump) readLoop(ctx context.Context, port Port) error {
@@ -198,7 +206,8 @@ func (p *Pump) readLoop(ctx context.Context, port Port) error {
 }
 
 // Write sends TX bytes to the current port. It is serialized with respect to
-// other writers and fails fast when the port is offline; TX is never queued.
+// other writers, fails fast when the port is offline and never runs
+// concurrently with a close. TX is never queued.
 func (p *Pump) Write(data []byte) error {
 	p.mu.RLock()
 	port := p.port
@@ -207,8 +216,16 @@ func (p *Pump) Write(data []byte) error {
 		return ErrOffline
 	}
 
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
+	p.ioMu.Lock()
+	defer p.ioMu.Unlock()
+
+	// The port may have been replaced or dropped while we waited for the lock.
+	p.mu.RLock()
+	current := p.port
+	p.mu.RUnlock()
+	if current == nil || current != port {
+		return ErrOffline
+	}
 
 	n, err := port.Write(data)
 	if err != nil {

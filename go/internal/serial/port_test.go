@@ -75,3 +75,18 @@ func TestParityAndStopBitsMapping(t *testing.T) {
 		t.Fatal("unexpected stop bit mapping")
 	}
 }
+
+func TestValidateFramingRejectsSilentCoercion(t *testing.T) {
+	if err := ValidateFraming(Config{Parity: "evn", StopBits: 1}); err == nil {
+		t.Fatal("typo parity must be rejected, not coerced to no parity")
+	}
+	if err := ValidateFraming(Config{Parity: "none", StopBits: 3}); err == nil {
+		t.Fatal("stop_bits 3 must be rejected, not coerced to 1")
+	}
+	if err := ValidateFraming(Config{Parity: "", StopBits: 0}); err != nil {
+		t.Fatalf("defaults must stay valid: %v", err)
+	}
+	if err := ValidateFraming(Config{Parity: "Even", StopBits: 2}); err != nil {
+		t.Fatalf("valid framing rejected: %v", err)
+	}
+}

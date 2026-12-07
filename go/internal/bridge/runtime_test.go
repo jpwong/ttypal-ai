@@ -9,6 +9,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jpwong/ttypal-ai/go/internal/config"
 	"github.com/jpwong/ttypal-ai/go/internal/link"
@@ -321,3 +322,215 @@ func TestNewBootID(t *testing.T) {
 		t.Fatalf("boot ids: %q %q", a, b)
 	}
 }
+
+func TestReplayReplansAfterRingAdvanced(t *testing.T) {
+	ring := ringbuf.New(8, "boot-1")
+	ring.Write([]byte("0123456789AB")) // oldest=4 next=12
+	rt := newRuntime(t, testConfig(), ring, newFakeDevice())
+	s := &captureSender{}
+	ackFrame(t, rt, s)
+
+	// Hold the send lock so the ring can advance between the request arriving
+	// and the replay being planned. A plan taken before the lock would fall out
+	// of the buffer and (previously) killed the whole relay session.
+	rt.sendMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		req := protocol.Frame{Type: protocol.ReplayReq, Payload: []byte(`{"from_seq":0}`)}
+		done <- rt.OnFrame(req, s)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	ring.Write([]byte("CD")) // oldest=6 next=14
+	rt.sendMu.Unlock()
+
+	if err := <-done; err != nil {
+		t.Fatalf("replay failed after the ring advanced: %v", err)
+	}
+	frames := s.Frames()
+	if len(frames) != 2 || frames[0].Type != protocol.Gap {
+		t.Fatalf("frames = %+v", frames)
+	}
+	var gap struct {
+		LostBytes uint64 `json:"lost_bytes"`
+	}
+	if err := frames[0].DecodeJSON(&gap); err != nil {
+		t.Fatal(err)
+	}
+	if gap.LostBytes != 6 {
+		t.Fatalf("lost_bytes = %d, want 6", gap.LostBytes)
+	}
+	seq, data, replay := decodeData(t, frames[1])
+	if seq != 6 || data != "6789ABCD" || !replay {
+		t.Fatalf("data seq=%d %q replay=%v", seq, data, replay)
+	}
+}
+
+func TestReplaySkipsWindowAlreadyStreamedLive(t *testing.T) {
+	ring := ringbuf.New(64, "boot-1")
+	ring.Write([]byte("0123456789"))
+	rt := newRuntime(t, testConfig(), ring, newFakeDevice())
+	s := &captureSender{}
+	ackFrame(t, rt, s)
+
+	ring.Write([]byte("abcdefghij")) // [10,20)
+	if err := rt.OnFrame(protocol.Frame{Type: protocol.StreamStart}, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.flushLive(); err != nil {
+		t.Fatal(err)
+	}
+	live := s.Frames()
+	if len(live) != 1 {
+		t.Fatalf("live frames = %d, want 1", len(live))
+	}
+	if seq, data, _ := decodeData(t, live[0]); seq != 10 || data != "abcdefghij" {
+		t.Fatalf("live data seq=%d %q", seq, data)
+	}
+
+	// A replay covering only what live already sent must produce nothing.
+	if err := rt.OnFrame(protocol.Frame{Type: protocol.ReplayReq, Payload: []byte(`{"from_seq":0}`)}, s); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(s.Frames()); got != 1 {
+		t.Fatalf("frames = %d, want 1 (no duplicate of the live window)", got)
+	}
+
+	// A replay overlapping the live window must start after it.
+	ring.Write([]byte("KLMNO")) // [20,25)
+	if err := rt.OnFrame(protocol.Frame{Type: protocol.ReplayReq, Payload: []byte(`{"from_seq":0}`)}, s); err != nil {
+		t.Fatal(err)
+	}
+	frames := s.Frames()
+	if len(frames) != 3 {
+		t.Fatalf("frames = %+v", frames)
+	}
+	if frames[1].Type != protocol.Gap {
+		t.Fatalf("expected a GAP for the already-streamed part, got %s", frames[1].Type)
+	}
+	if seq, data, replay := decodeData(t, frames[2]); seq != 20 || data != "KLMNO" || !replay {
+		t.Fatalf("replay seq=%d %q replay=%v", seq, data, replay)
+	}
+	if rt.nextSend < 25 {
+		t.Fatalf("nextSend regressed to %d", rt.nextSend)
+	}
+}
+
+func TestMalformedReplayReqIsReportedNotFatal(t *testing.T) {
+	ring := ringbuf.New(64, "boot-1")
+	rt := newRuntime(t, testConfig(), ring, newFakeDevice())
+	s := &captureSender{}
+	ackFrame(t, rt, s)
+
+	if err := rt.OnFrame(protocol.Frame{Type: protocol.ReplayReq, Payload: []byte("not json")}, s); err != nil {
+		t.Fatalf("malformed REPLAY_REQ must not end the session: %v", err)
+	}
+	frames := s.Frames()
+	if len(frames) != 1 || frames[0].Type != protocol.Error {
+		t.Fatalf("frames = %+v", frames)
+	}
+}
+
+func TestWriteFailureAndTimeoutAreReported(t *testing.T) {
+	ring := ringbuf.New(64, "boot-1")
+	dev := &blockingDevice{release: make(chan struct{}), fail: errors.New("device removed")}
+	rt := newRuntime(t, testConfig(), ring, dev)
+	s := &captureSender{}
+	ackFrame(t, rt, s)
+
+	// A hanging serial write must not block the caller: it answers with an
+	// ERROR once the timeout elapses.
+	rt.txTimeout = 50 * time.Millisecond
+	start := time.Now()
+	if err := rt.OnFrame(protocol.Frame{Type: protocol.Tx, Payload: []byte("ls\r")}, s); err != nil {
+		t.Fatalf("write timeout must not end the session: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("TX blocked the caller for %v", elapsed)
+	}
+	frames := s.Frames()
+	if len(frames) != 2 || frames[0].Type != protocol.Status || frames[1].Type != protocol.Error {
+		t.Fatalf("frames = %+v, want STATUS then ERROR", frames)
+	}
+	if rt.serialOK.Load() {
+		t.Fatal("serial_ok must be false after a write timeout")
+	}
+
+	// A failing write reports an ERROR as well.
+	close(dev.release)
+	dev.setFail(errors.New("device removed"))
+	s2 := &captureSender{}
+	if err := rt.OnFrame(protocol.Frame{Type: protocol.Tx, Payload: []byte("ls\r")}, s2); err != nil {
+		t.Fatalf("write failure must not end the session: %v", err)
+	}
+	frames = s2.Frames()
+	if len(frames) == 0 || frames[len(frames)-1].Type != protocol.Error {
+		t.Fatalf("frames = %+v, want a trailing ERROR", frames)
+	}
+}
+
+func TestReadOnlyShareRejectsTX(t *testing.T) {
+	ring := ringbuf.New(64, "boot-1")
+	dev := newFakeDevice()
+	rt := newRuntime(t, testConfig(), ring, dev)
+	s := &captureSender{}
+	ackFrame(t, rt, s)
+	rt.SetShareReadOnly(true)
+
+	if err := rt.OnFrame(protocol.Frame{Type: protocol.Tx, Payload: []byte("reboot\r")}, s); err != nil {
+		t.Fatal(err)
+	}
+	frames := s.Frames()
+	if len(frames) != 1 || frames[0].Type != protocol.Error {
+		t.Fatalf("frames = %+v, want one ERROR", frames)
+	}
+	if len(dev.Written()) != 0 {
+		t.Fatalf("read-only share wrote %q to the device", dev.Written())
+	}
+}
+
+func TestFlushLiveKicksWhenBacklogRemains(t *testing.T) {
+	cfg := testConfig()
+	cfg.Buffer.MaxDataBytes = 8
+	ring := ringbuf.New(4096, "boot-1")
+	ring.Write(make([]byte, 64*8+8)) // one chunk more than a single flush pass
+	rt := newRuntime(t, cfg, ring, newFakeDevice())
+	s := &captureSender{}
+	ackFrame(t, rt, s)
+	rt.nextSend = 0
+	if err := rt.OnFrame(protocol.Frame{Type: protocol.StreamStart}, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.flushLive(); err != nil {
+		t.Fatal(err)
+	}
+	if st := ring.Stats(); rt.nextSend >= st.NextSeq {
+		t.Fatalf("expected a remaining backlog: nextSend=%d next=%d", rt.nextSend, st.NextSeq)
+	}
+	if len(rt.wake) == 0 {
+		t.Fatal("flushLive must re-kick itself when a backlog remains")
+	}
+}
+
+type blockingDevice struct {
+	mu      sync.Mutex
+	release chan struct{}
+	fail    error
+}
+
+func (d *blockingDevice) Write(p []byte) error {
+	if d.release != nil {
+		<-d.release
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.fail
+}
+
+func (d *blockingDevice) setFail(err error) {
+	d.mu.Lock()
+	d.fail = err
+	d.mu.Unlock()
+}
+
+func (d *blockingDevice) PortName() string         { return "COM5" }
+func (d *blockingDevice) Updates() <-chan struct{} { return nil }

@@ -6,8 +6,12 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -56,11 +60,28 @@ type Server struct {
 	baud    int
 	log     *slog.Logger
 
+	// token authenticates requests on the loopback TCP endpoint: file
+	// permissions cannot protect a TCP port from other local processes.
+	token        string
+	requireToken bool
+	// id identifies this instance in the session file so Close only removes the
+	// socket it created (inode checks are unreliable: tmpfs reuses inodes).
+	id string
+
 	mu     sync.Mutex
 	ln     net.Listener
 	closed bool
 	once   sync.Once
 }
+
+// NoAuthEnv disables the TCP token check. It exists only for the frozen Python
+// client on Windows, which cannot send the token; set it to "1" to accept
+// unauthenticated loopback requests.
+const NoAuthEnv = "TTYPAL_API_NO_AUTH"
+
+// maxRequestLine bounds one JSON request line. Without it a local client that
+// never sends a newline makes the server allocate until the deadline.
+const maxRequestLine = 1 << 20
 
 // New builds a server. The listener is only created by Start.
 func New(backend Backend, name, profile string, port string, baud int, logger *slog.Logger) *Server {
@@ -78,16 +99,27 @@ func New(backend Backend, name, profile string, port string, baud int, logger *s
 		address = "127.0.0.1:0"
 	}
 	return &Server{
-		backend: backend,
-		name:    name,
-		profile: profile,
-		port:    port,
-		network: network,
-		address: address,
-		socket:  address,
-		baud:    baud,
-		log:     logger,
+		backend:      backend,
+		name:         name,
+		profile:      profile,
+		port:         port,
+		network:      network,
+		address:      address,
+		socket:       address,
+		baud:         baud,
+		log:          logger,
+		token:        newToken(),
+		id:           newToken(),
+		requireToken: network == "tcp" && os.Getenv(NoAuthEnv) == "",
 	}
+}
+
+func newToken() string {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b[:])
 }
 
 // SocketPath returns the path clients connect to.
@@ -101,6 +133,21 @@ func (s *Server) Start() error {
 	ln, err := net.Listen(s.network, s.address)
 	if err != nil {
 		return fmt.Errorf("api: listen %s: %w", s.address, err)
+	}
+	if s.network == "unix" {
+		// The socket is the only thing guarding a serial console that may be a
+		// root shell: never leave it group/world accessible.
+		if err := os.Chmod(s.address, 0o600); err != nil {
+			_ = ln.Close()
+			_ = os.Remove(s.address)
+			return fmt.Errorf("api: secure socket %s: %w", s.address, err)
+		}
+		if ul, ok := ln.(*net.UnixListener); ok {
+			// Go unlinks the socket path on Close by default, which would delete
+			// the socket of a newer session that took this name over. Close
+			// removes it only when the session file still names this instance.
+			ul.SetUnlinkOnClose(false)
+		}
 	}
 	s.mu.Lock()
 	s.ln = ln
@@ -118,6 +165,10 @@ func (s *Server) Start() error {
 		Baudrate: s.baud,
 		Socket:   socket,
 		PID:      os.Getpid(),
+		ID:       s.id,
+	}
+	if s.requireToken {
+		info.Token = s.token
 	}
 	if info.Port == "" {
 		info.Port = s.backend.PortName()
@@ -145,11 +196,23 @@ func (s *Server) Close() {
 		if ln != nil {
 			_ = ln.Close()
 		}
-		if s.network == "unix" {
-			_ = os.Remove(s.address)
+		// A newer session with the same name takes both files over; only the
+		// owner may remove them.
+		if s.ownsSession() {
+			if s.network == "unix" {
+				_ = os.Remove(s.address)
+			}
+			RemoveSession(s.name, os.Getpid())
 		}
-		RemoveSession(s.name, os.Getpid())
 	})
+}
+
+// ownsSession reports whether the session file still describes this instance.
+// A newer session with the same name takes the path over; removing it on exit
+// would silently break that session's control API.
+func (s *Server) ownsSession() bool {
+	info, ok := LoadSession(s.name)
+	return ok && info.ID == s.id
 }
 
 func (s *Server) accept() {
@@ -175,15 +238,23 @@ type request struct {
 	Token    string  `json:"token"`
 	CAFile   string  `json:"ca_file"`
 	Insecure bool    `json:"insecure"`
+	Auth     string  `json:"auth"`
 }
 
 func (s *Server) handle(c net.Conn) {
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	// The read deadline only covers receiving the request. Waiting for a prompt
+	// can take much longer than that, so the response write gets its own
+	// deadline below; otherwise a long send_wait would lose its answer.
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
 
-	r := bufio.NewReaderSize(c, 64<<10)
+	r := bufio.NewReaderSize(io.LimitReader(c, maxRequestLine+1), 64<<10)
 	line, err := r.ReadBytes('\n')
 	if err != nil && len(line) == 0 {
+		return
+	}
+	if len(line) > maxRequestLine {
+		writeResp(c, errorResp("bad_request", "request too large"))
 		return
 	}
 	var req request
@@ -191,7 +262,22 @@ func (s *Server) handle(c net.Conn) {
 		writeResp(c, errorResp("bad_request", "invalid JSON: "+err.Error()))
 		return
 	}
-	writeResp(c, s.dispatch(req))
+	if s.requireToken && !s.authorised(req.Auth) {
+		s.log.Warn("api request rejected", "remote", c.RemoteAddr().String(), "reason", "bad token")
+		writeResp(c, errorResp("unauthorized", "missing or invalid API token"))
+		return
+	}
+	resp := s.dispatch(req)
+	_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	writeResp(c, resp)
+}
+
+// authorised compares the request token in constant time.
+func (s *Server) authorised(got string) bool {
+	if s.token == "" {
+		return true
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
 
 func (s *Server) dispatch(req request) map[string]any {
@@ -257,7 +343,7 @@ func (s *Server) sendWait(req request) map[string]any {
 	if err := s.backend.Write(appendCRLF(req.Data)); err != nil {
 		return errorResp("write_error", err.Error())
 	}
-	out, matched := waitFor(sub, prompt, timeout, 1<<20)
+	out, matched := waitFor(sub, prompt, timeout, 1<<20, req.Data)
 	if !matched {
 		return map[string]any{
 			"status":  "error",
@@ -276,7 +362,7 @@ func (s *Server) expectSend(req request, alsoWait bool) map[string]any {
 	sub := s.backend.SubscribeFrom(mark)
 	defer s.backend.Unsubscribe(sub)
 
-	if _, matched := waitFor(sub, req.Expect, timeout, 1<<20); !matched {
+	if _, matched := waitFor(sub, req.Expect, timeout, 1<<20, ""); !matched {
 		return map[string]any{
 			"status":  "error",
 			"code":    "wait_timeout",
@@ -300,7 +386,7 @@ func (s *Server) expectSend(req request, alsoWait bool) map[string]any {
 	if err := s.backend.Write(appendCRLF(req.Data)); err != nil {
 		return errorResp("write_error", err.Error())
 	}
-	out, matched := waitFor(sub2, prompt, timeout, 1<<20)
+	out, matched := waitFor(sub2, prompt, timeout, 1<<20, req.Data)
 	if !matched {
 		return map[string]any{
 			"status":  "error",
@@ -379,7 +465,14 @@ func (s *Server) share(req request) map[string]any {
 	return map[string]any{"status": "ok", "share": s.backend.ShareMode()}
 }
 
-func waitFor(sub *session.Subscriber, needle string, timeout time.Duration, maxBytes int) (string, bool) {
+// waitFor collects RX until needle appears.
+//
+// When cmd is not empty, the command echo is located first and the needle is
+// only searched after it: a prompt that also occurs inside the echoed command
+// line (for example `echo __DONE__` with prompt `__DONE__`) must not complete
+// the wait. While the echo has not arrived, the needle must additionally end its
+// line, so a prefixed prompt such as "~ # " still matches.
+func waitFor(sub *session.Subscriber, needle string, timeout time.Duration, maxBytes int, cmd string) (string, bool) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	var buf bytes.Buffer
@@ -397,11 +490,82 @@ func waitFor(sub *session.Subscriber, needle string, timeout time.Duration, maxB
 				buf.Reset()
 				buf.Write(trimmed)
 			}
-			if needle != "" && strings.Contains(buf.String(), needle) {
-				return buf.String(), true
+			if needle == "" {
+				continue
+			}
+			text := buf.String()
+			start, echoFound := echoEnd(text, cmd)
+			if findPrompt(text[start:], needle, !echoFound) >= 0 {
+				return text, true
 			}
 		}
 	}
+}
+
+// echoEnd returns the offset just after the echoed command line, if it has been
+// received. The last non-empty line of a multi-line command is used, and a
+// suffix of at least 32 bytes is accepted when a long line was redrawn.
+func echoEnd(text, cmd string) (int, bool) {
+	cmd = strings.ReplaceAll(cmd, "\r", "")
+	if strings.TrimSpace(cmd) == "" {
+		return 0, false
+	}
+	lines := strings.Split(cmd, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			cmd = lines[i]
+			break
+		}
+	}
+	if pos := strings.LastIndex(text, cmd); pos >= 0 {
+		return pos + len(cmd), true
+	}
+	const minSuffix = 32
+	if len(cmd) < minSuffix {
+		return 0, false
+	}
+	for start := 1; start <= len(cmd)-minSuffix; start++ {
+		suffix := cmd[start:]
+		if pos := strings.LastIndex(text, suffix); pos >= 0 {
+			return pos + len(suffix), true
+		}
+	}
+	return 0, false
+}
+
+// findPrompt returns the index of needle in text, or -1. With requireLineEnd
+// the match must be followed only by whitespace up to the end of its line.
+func findPrompt(text, needle string, requireLineEnd bool) int {
+	variants := []string{needle}
+	if stripped := strings.TrimRight(needle, " \t"); stripped != "" && stripped != needle {
+		variants = append(variants, stripped)
+	}
+	best := -1
+	for _, v := range variants {
+		start := 0
+		for {
+			pos := strings.Index(text[start:], v)
+			if pos < 0 {
+				break
+			}
+			pos += start
+			if requireLineEnd {
+				rest := text[pos+len(v):]
+				if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+					rest = rest[:nl]
+				}
+				if strings.TrimSpace(rest) != "" {
+					start = pos + 1
+					continue
+				}
+			}
+			if best < 0 || pos < best {
+				best = pos
+			}
+			break
+		}
+	}
+	return best
 }
 
 func collectFor(sub *session.Subscriber, timeout time.Duration, maxBytes int) string {

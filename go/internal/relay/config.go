@@ -7,6 +7,7 @@ package relay
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/jpwong/ttypal-ai/go/internal/protocol"
 )
 
 // Config is the relay TOML configuration (design section 7.6).
@@ -22,6 +25,10 @@ type Config struct {
 	Auth   Auth   `toml:"auth"`
 	Limits Limits `toml:"limits"`
 	Log    Log    `toml:"log"`
+
+	// Warnings collects non-fatal problems found while loading (unknown keys,
+	// suspicious values). It is never read from the TOML file.
+	Warnings []string `toml:"-"`
 }
 
 // Listen is the [listen] section.
@@ -89,8 +96,12 @@ func Load(path string) (Config, error) {
 		path = DefaultPath()
 	}
 	if _, err := os.Stat(path); err == nil {
-		if _, err := toml.DecodeFile(path, &cfg); err != nil {
+		md, err := toml.DecodeFile(path, &cfg)
+		if err != nil {
 			return cfg, fmt.Errorf("relay config: parse %s: %w", path, err)
+		}
+		for _, key := range md.Undecoded() {
+			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("unknown config key %q ignored", key.String()))
 		}
 	} else if !os.IsNotExist(err) {
 		return cfg, fmt.Errorf("relay config: stat %s: %w", path, err)
@@ -122,8 +133,19 @@ func (c *Config) Validate() error {
 	if c.Limits.MaxFrame <= 0 {
 		c.Limits.MaxFrame = d.MaxFrame
 	}
+	if c.Limits.MaxFrame > protocol.MaxPayload {
+		c.Warnings = append(c.Warnings, fmt.Sprintf(
+			"limits.max_frame %d exceeds the protocol maximum %d; clamped",
+			c.Limits.MaxFrame, protocol.MaxPayload))
+		c.Limits.MaxFrame = protocol.MaxPayload
+	}
 	if c.Limits.ClientQueueBytes <= 0 {
 		c.Limits.ClientQueueBytes = d.ClientQueueBytes
+	}
+	if c.Limits.ClientQueueBytes < 64<<10 {
+		c.Warnings = append(c.Warnings, fmt.Sprintf(
+			"limits.client_queue_bytes %d is very small; slow clients will drop data",
+			c.Limits.ClientQueueBytes))
 	}
 	if c.Limits.HeartbeatS <= 0 {
 		c.Limits.HeartbeatS = d.HeartbeatS
@@ -131,14 +153,23 @@ func (c *Config) Validate() error {
 	if c.Limits.HeartbeatTimeoutS <= 0 {
 		c.Limits.HeartbeatTimeoutS = d.HeartbeatTimeoutS
 	}
+	if c.Limits.HeartbeatTimeoutS <= c.Limits.HeartbeatS {
+		return fmt.Errorf("relay config: limits.heartbeat_timeout_s must be greater than limits.heartbeat_s")
+	}
 	if c.Limits.LeaseTTLS <= 0 {
 		c.Limits.LeaseTTLS = d.LeaseTTLS
+	}
+	if c.Limits.LeaseTTLS <= c.Limits.HeartbeatTimeoutS {
+		return fmt.Errorf("relay config: limits.lease_ttl_s must be greater than limits.heartbeat_timeout_s")
 	}
 	if c.Limits.MaxConnections <= 0 {
 		c.Limits.MaxConnections = d.MaxConnections
 	}
 	if c.Limits.MaxClientsPerDevice <= 0 {
 		c.Limits.MaxClientsPerDevice = d.MaxClientsPerDevice
+	}
+	if c.Limits.MaxClientsPerDevice != 1 {
+		return fmt.Errorf("relay config: limits.max_clients_per_device must be 1 (multi-consumer fan-out is not implemented)")
 	}
 	if c.Limits.MaxReplayBytes <= 0 {
 		c.Limits.MaxReplayBytes = d.MaxReplayBytes
@@ -152,7 +183,7 @@ func (c Config) Addr() string {
 	if host == "" {
 		host = "0.0.0.0"
 	}
-	return host + ":" + strconv.Itoa(c.Listen.Port)
+	return net.JoinHostPort(host, strconv.Itoa(c.Listen.Port))
 }
 
 // ParseAddr validates and normalises a host:port override.
@@ -161,6 +192,14 @@ func ParseAddr(s string) (string, error) {
 	if err != nil || u.Host == "" || u.Port() == "" {
 		return "", fmt.Errorf("relay: invalid listen address %q", s)
 	}
+	host, port, err := net.SplitHostPort(u.Host)
+	if err != nil {
+		return "", fmt.Errorf("relay: invalid listen address %q", s)
+	}
+	if _, err := strconv.Atoi(port); err != nil {
+		return "", fmt.Errorf("relay: invalid listen port %q", port)
+	}
+	_ = host
 	return u.Host, nil
 }
 

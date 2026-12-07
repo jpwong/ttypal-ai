@@ -6,6 +6,7 @@ relay (Linux only). The bridge opens the port and connects **outbound** to a
 relay, so the tester PC needs no inbound ports.
 
 Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
+User manual (Chinese): [`docs/go-manual.md`](../docs/go-manual.md).
 
 ## Status
 
@@ -28,8 +29,40 @@ Design: [`docs/remote-serial-design.md`](../docs/remote-serial-design.md).
 | CLI control: `send`/`tail`/`status`/`ctl` | implemented (hardware verified) |
 | Unified binary `ttypal bridge|client|relay` (`cmd/ttypal`) | all three wired |
 | Go relay: TLS, token/ACL, lease, replay, forwarding (`internal/relay`) | implemented + end-to-end unit tests (Linux support) |
-| TUI | pending |
+| Full-screen TUI (`internal/app/tui.go`) | implemented (`Alt-B`/`Alt-S`/`Ctrl-G`, mouse toolbar) |
 | Python client | frozen (legacy) |
+
+## Install
+
+Prebuilt binaries are published on GitHub Releases for `windows/amd64`,
+`linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`. Each archive
+contains `ttypal`, `README.md`, the example configs and `LICENSE`.
+
+```sh
+# Linux / macOS client or relay host
+version=0.10.0
+curl -LO "https://github.com/jpwong/ttypal-ai/releases/download/v${version}/ttypal_${version}_linux_amd64.tar.gz"
+tar xzf "ttypal_${version}_linux_amd64.tar.gz"
+sudo install -m 0755 ttypal /usr/local/bin/
+sha256sum -c checksums.txt --ignore-missing   # from the same release
+```
+
+```powershell
+# Tester PC (Windows): unzip, then
+copy ttypal-bridge.toml.example ttypal-bridge.toml   # fill relay.url / token / device_id
+.\ttypal.exe bridge --config ttypal-bridge.toml
+```
+
+The Debian/RPM packages install `ttypal` to `/usr/bin`, the example configs to
+`/etc/ttypal/` and a `ttypal-relay.service` (installed but **not** enabled: it
+needs `/etc/ttypal/relay.toml` and `tokens.toml` first).
+
+`go install github.com/jpwong/ttypal-ai/go/cmd/ttypal@latest` works too, but the
+module lives in `go/`, so it needs a `go/vX.Y.Z` tag; the plain `vX.Y.Z` tags are
+the Python release and are not resolvable by `go install`.
+
+Windows binaries are not Authenticode-signed yet, so SmartScreen may warn on the
+tester PC; sign them (or allowlist the hash) before wide rollout.
 
 ## Build and test
 
@@ -40,6 +73,9 @@ go vet ./...
 go build -o dist/ttypal.exe ./cmd/ttypal
 go build -o dist/ttypal-bridge.exe ./cmd/ttypal-bridge   # legacy alias
 ```
+
+`make test-go` from the repository root runs `go vet ./...` and `go test ./...`
+(and `make test` includes it), so the pre-commit gate covers the Go code too.
 
 Cross-compile the Windows binary from Linux:
 
@@ -54,14 +90,16 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
 ## Run
 
 ```powershell
-copy ttypal-bridge.toml.example bridge.toml   # fill relay.url / token / device_id
-$env:TTYPAL_BRIDGE_TOKEN = "..."              # preferred over a plaintext token
-.\dist\ttypal.exe bridge --config bridge.toml --port COM5 --baud 1500000
+copy ttypal-bridge.toml.example ttypal-bridge.toml   # fill relay.url / token / device_id
+$env:TTYPAL_BRIDGE_TOKEN = "..."                      # preferred over a plaintext token
+.\dist\ttypal.exe bridge --config ttypal-bridge.toml --port COM5 --baud 1500000
 ```
 
 Lookup order: `--config`, then `ttypal-bridge.toml` next to the exe, then
-`%PROGRAMDATA%\ttypal\bridge.toml`. `--diagnose` prints the resolved config,
-serial settings, ports and auto-selection without connecting.
+`%PROGRAMDATA%\ttypal\bridge.toml`. `--diagnose` prints the resolved config path,
+serial settings, ports and auto-selection without connecting, and exits non-zero
+when the configuration is unusable. Unknown config keys and reserved values are
+reported as warnings.
 
 ## Client
 
@@ -126,12 +164,15 @@ wt.exe -w 0 new-tab -- "D:\work\ttypal\go\dist\ttypal-launcher.exe"
 ```
 
 It shows a settings form (port with VID/PID, baud, session name, optional bridge
-relay/device/token/share). Activate "启动 TUI"; the same window switches to the
+relay/device/token/CA/share). Activate "启动 TUI"; the same window switches to the
 client TUI — no browser and no second terminal.
 
 Keys: `↑/↓` or `Tab` move, `←/→` change selects, typing edits, `Space`/`Enter`
 toggles or activates, `Ctrl-C` quits. Mouse clicks focus fields and press
-buttons. Settings persist in `%APPDATA%\ttypal\launcher.json` (0600).
+buttons. Settings persist in `%APPDATA%\ttypal\launcher.json`; the file is
+written with mode 0600, which POSIX honours but Windows ignores (it inherits the
+`%APPDATA%` ACL), so the device token stored there is only as protected as the
+user profile. Use `TTYPAL_BRIDGE_TOKEN` with `ttypal bridge` when that matters.
 
 `ttypal launch` runs the same form from any terminal (Windows/Linux/macOS).
 
@@ -140,6 +181,18 @@ buttons. Settings persist in `%APPDATA%\ttypal\launcher.json` (0600).
 Every client session exposes a JSON-over-socket API (Unix socket on POSIX,
 loopback TCP on Windows). The socket endpoint and log path are written to
 `ttypal-<session>.session` in the platform temp/runtime directory.
+
+Security model:
+
+- the UNIX socket is `chmod 0600` right after `listen`, and the session file is
+  always recreated with `O_EXCL` + mode 0600 (a planted symlink is removed, never
+  followed);
+- session files that are not regular files, are owned by another user, or point
+  outside the runtime directory / off loopback are rejected by `Lookup`;
+- the loopback TCP endpoint requires the per-session token stored in the session
+  file; `ttypal send|tail|status|ctl` send it automatically. Set
+  `TTYPAL_API_NO_AUTH=1` only for the frozen Python client on Windows, which
+  cannot send the token.
 
 ```sh
 ttypal status -S COM5
@@ -173,6 +226,9 @@ ttypal attach ... --no-tui     # script-friendly follow mode
 ttypal attach ... --last-n 1048576
 ```
 
+`--token` falls back to `$TTYPAL_REMOTE_TOKEN` so the token stays out of the
+process table and shell history.
+
 A terminal opens the same TUI as a local session. Attach creates a local
 session hub, so the control API, `send`, `tail` and the TUI all work exactly as
 for a local port. The session name defaults to the device id with `/` replaced
@@ -185,15 +241,22 @@ ttypal tail -S tester-01_sv15
 
 `attach` replays history first (`from_seq`/`last_n`), then follows live data;
 reconnects resume with `from_seq` and a `boot_id` check. `--mode ro` attaches
-read-only. Gap and serial-status markers are written into the session log and
-TUI. `F2` shows `bridge N/C` for an attach session (re-sharing is not enabled
-by default).
+read-only: TX is refused locally (and by the relay), and a revoked write lease
+downgrades the session to read-only with a visible marker. Gap, serial-status and
+relay-error markers are written into the session log and TUI. `F2` shows
+`bridge N/C` for an attach session: re-sharing a remote attachment as a bridge
+device is refused, so a read-only attachment cannot become a writable device.
 
 For local testing, generate a dev CA and server certificate:
 
 ```sh
 go run ./cmd/certgen --out ./certs --host 127.0.0.1
 ```
+
+`certgen` also writes `ca.key` (0600) so a server certificate can be re-issued
+without invalidating the `ca_file` pinned on bridges and clients. `go/.gitignore`
+keeps `certs/`, `*.pem`, `*.key`, `bridge.toml`, `relay.toml` and `tokens.toml`
+out of commits.
 
 ### End-to-end TLS check (2026-12-04)
 
@@ -218,17 +281,27 @@ ttypal relay --config /etc/ttypal/relay.toml
 
 `relay.toml.example` and `tokens.toml.example` describe the format. TLS is
 mandatory; use a CA-signed certificate (or pin a self-signed CA in the bridge
-with `relay.ca_file`). Tokens are plaintext for the MVP and must be `0600`.
+with `relay.ca_file`). Tokens are plaintext for the MVP and must be `0600`; the
+relay warns at startup when the file is group/other readable.
 
 Relay behaviour implemented so far:
 
 - bridge HELLO with per-device token, duplicate device rejection;
 - client ATTACH with token/ACL (`rw`/`ro`), single client per device, `busy`;
+  a client ACL without an explicit `mode` is read-only, and a device entry may
+  list `clients = [...]` as an extra allowlist;
+- unknown device ids are reported as `not_found` (not `offline`), so a typo
+  fails fast instead of retrying forever;
 - replay orchestration (`REPLAY_REQ` then `STREAM_START`), live DATA/GAP/STATUS
-  forwarding, TX and TX_ACK;
+  forwarding, TX and TX_ACK, bridge `ERROR` frames forwarded to the client;
+- control frames use a separate never-dropped queue; DATA drops the oldest
+  frames inside `limits.client_queue_bytes` and reports a GAP;
 - heartbeat/liveness deadlines, write lease with expiry (`lease_expired`),
-  `STREAM_STOP` on detach;
-- `LIST_REQ`/`LIST_RESP` filtered by the client ACL.
+  `STREAM_STOP` on detach (ordered before the next client's `STREAM_START`);
+- `limits.max_connections`, `limits.max_frame`, `limits.max_clients_per_device`
+  are enforced (`max_clients_per_device` must be 1: fan-out is not implemented);
+- metadata-only audit events when `log.audit = true`, plus `log.file`;
+- `LIST_REQ`/`LIST_RESP` filtered by the client ACL and the device allowlist.
 
 ## Protocol notes
 
@@ -316,8 +389,8 @@ go run ./cmd/serialprobe --port COM5 --duration 15s --idle-timeout 2s \
 
 ## Next steps
 
-1. **TUI**: log view, status bar, `b` bridge toggle and `s` share mode.
-2. **Remote session source**: attach into the same session hub so a remote
-   device can be viewed like a local one.
-3. **Production**: file logging/rotation, single instance, startup shortcut,
-   code signing, release matrix.
+1. **Production bridge**: file logging with rotation (`[log] dir` is parsed but
+   not used yet), single instance, startup shortcut, code signing, release matrix.
+2. **Multi-consumer fan-out**: `max_clients_per_device > 1` needs targeted replay
+   or a small relay-side buffer.
+3. **Remote ZMODEM**: needs a dedicated pause/resume design.

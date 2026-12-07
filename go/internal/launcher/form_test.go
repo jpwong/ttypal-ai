@@ -1,9 +1,26 @@
 package launcher
 
 import (
+	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
+
+// TestMain keeps the tests away from the developer's real launcher.json (which
+// may hold a device token).
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "ttypal-launcher-test")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("XDG_CONFIG_HOME", dir)
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 func setField(f *Form, key, value string) {
 	for _, fl := range f.fields {
@@ -48,7 +65,10 @@ func TestCurrentSettings(t *testing.T) {
 	setField(f, "share", "ro")
 	f.setBool("insecure", true)
 
-	st := f.currentSettings()
+	st, err := f.currentSettings()
+	if err != nil {
+		t.Fatalf("currentSettings: %v", err)
+	}
 	if st.Port != "COM5" || st.Baud != 115200 || !st.Bridge || st.Share != "ro" {
 		t.Fatalf("settings = %+v", st)
 	}
@@ -57,6 +77,95 @@ func TestCurrentSettings(t *testing.T) {
 	}
 	if err := st.Validate(); err != nil {
 		t.Fatalf("validate: %v", err)
+	}
+}
+
+func TestCurrentSettingsRejectsBadBaud(t *testing.T) {
+	f := NewForm()
+	setField(f, "baud", "1152000x")
+	if _, err := f.currentSettings(); err == nil {
+		t.Fatal("a non-numeric baud must be rejected, not silently turned into 1500000")
+	}
+	setField(f, "baud", "-5")
+	if _, err := f.currentSettings(); err == nil {
+		t.Fatal("a negative baud must be rejected")
+	}
+}
+
+func TestCycleWrapsAtBothEnds(t *testing.T) {
+	f := NewForm()
+	fl := &field{key: "share", kind: kindSelect, options: []string{"rw", "ro"}, value: "rw"}
+	f.cycle(fl, -1) // would be index -1 without normalisation
+	if fl.value != "ro" {
+		t.Fatalf("cycle(-1) at the first option = %q, want ro", fl.value)
+	}
+	f.cycle(fl, 1)
+	if fl.value != "rw" {
+		t.Fatalf("cycle(+1) at the last option = %q, want rw", fl.value)
+	}
+}
+
+func TestTextFieldAcceptsSpaceAndMultibyteBackspace(t *testing.T) {
+	f := NewForm()
+	setField(f, "session", "")
+	for i, fl := range f.fields {
+		if fl.key == "session" {
+			f.focus = i
+		}
+	}
+	f.refresh()
+	if got := f.focused(); got == nil || got.key != "session" {
+		t.Fatalf("focus = %+v, want session", got)
+	}
+
+	// bubbletea delivers a typed space as KeySpace, not KeyRunes.
+	f.handleKey(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+	f.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ab")})
+	if got := f.value("session"); got != " ab" {
+		t.Fatalf("session = %q, want %q", got, " ab")
+	}
+
+	f.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("中")})
+	f.handleKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if got := f.value("session"); got != " ab" {
+		t.Fatalf("backspace removed a whole rune? session = %q", got)
+	}
+	if !utf8.ValidString(f.value("session")) {
+		t.Fatalf("session is not valid UTF-8: %q", f.value("session"))
+	}
+}
+
+func TestMouseClickOnShortTerminalHitsTheRightField(t *testing.T) {
+	f := NewForm()
+	f.setBool("bridge", true)
+	f.refresh()
+	// A terminal shorter than the view makes bubbletea drop the top lines.
+	f.width, f.height = 100, 8
+	f.layout()
+
+	total := f.viewLines()
+	offset := total - f.height
+	if offset <= 0 {
+		t.Fatalf("test needs a view taller than the terminal: total=%d height=%d", total, f.height)
+	}
+	var quit *field
+	for _, fl := range f.visibleFields() {
+		if fl.key == "quit" {
+			quit = fl
+		}
+	}
+	if quit == nil {
+		t.Fatal("quit field missing")
+	}
+	// Clicking the rendered row of "退出" must activate quit, not "启动 TUI".
+	_, cmd := f.handleMouse(tea.MouseMsg{
+		X: 2, Y: quit.y - offset, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
+	})
+	if cmd == nil {
+		t.Fatal("click did not activate a button")
+	}
+	if f.focused() == nil || f.focused().key != "quit" {
+		t.Fatalf("focus = %+v, want quit", f.focused())
 	}
 }
 

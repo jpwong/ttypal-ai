@@ -11,6 +11,7 @@ import (
 	"github.com/jpwong/ttypal-ai/go/internal/bridge"
 	"github.com/jpwong/ttypal-ai/go/internal/config"
 	"github.com/jpwong/ttypal-ai/go/internal/link"
+	"github.com/jpwong/ttypal-ai/go/internal/pump"
 	"github.com/jpwong/ttypal-ai/go/internal/ringbuf"
 	"github.com/jpwong/ttypal-ai/go/internal/serial"
 	"github.com/jpwong/ttypal-ai/go/internal/session"
@@ -21,6 +22,7 @@ import (
 type publisher struct {
 	mu         sync.Mutex
 	configured bool
+	disabled   bool
 	cfg        config.Config
 	serial     serial.Config
 	ring       *ringbuf.Ring
@@ -31,11 +33,12 @@ type publisher struct {
 	log        *slog.Logger
 	base       context.Context
 
-	gen     int
-	cancel  context.CancelFunc
-	rt      *bridge.Runtime
-	lastErr string
-	shareRO bool
+	gen        int
+	cancel     context.CancelFunc
+	rt         *bridge.Runtime
+	lastErr    string
+	shareRO    bool
+	lastStatus *pump.Status
 }
 
 func newPublisher(base context.Context, cfg *config.Config, serialCfg serial.Config, ring *ringbuf.Ring, dev session.Device, dial link.Dialer, bootID, version string, logger *slog.Logger, shareRO bool) *publisher {
@@ -57,11 +60,36 @@ func newPublisher(base context.Context, cfg *config.Config, serialCfg serial.Con
 	return p
 }
 
+// Disable forbids configuring or starting the publisher. Attach sessions use it
+// so a read-only remote attachment cannot be re-published as a writable bridge
+// device (which would launder the relay ACL).
+func (p *publisher) Disable() {
+	p.mu.Lock()
+	p.disabled = true
+	p.mu.Unlock()
+}
+
+// OnSerialStatus records the latest serial status and forwards it to the running
+// bridge runtime. The publisher is the only place that knows the runtime, so the
+// pump reports here instead of directly to the runtime.
+func (p *publisher) OnSerialStatus(st pump.Status) {
+	p.mu.Lock()
+	p.lastStatus = &st
+	rt := p.rt
+	p.mu.Unlock()
+	if rt != nil {
+		rt.OnSerialStatus(st)
+	}
+}
+
 // Configure sets or replaces the relay settings at runtime. The bridge must be
 // stopped while changing the configuration.
 func (p *publisher) Configure(relayURL, deviceID, token, caFile string, insecure bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.disabled {
+		return errors.New("re-sharing a remote attachment is not allowed")
+	}
 	if p.cancel != nil {
 		return errors.New("stop the bridge before changing its configuration")
 	}
@@ -96,6 +124,9 @@ func (p *publisher) SetEnabled(on bool) error {
 	defer p.mu.Unlock()
 
 	if on {
+		if p.disabled {
+			return errors.New("re-sharing a remote attachment is not allowed")
+		}
 		if !p.configured {
 			return errors.New("bridge is not configured (missing --bridge-relay/--bridge-device/--bridge-token)")
 		}
@@ -107,9 +138,16 @@ func (p *publisher) SetEnabled(on bool) error {
 		ctx, cancel := context.WithCancel(p.base)
 		rt := bridge.New(p.cfg, p.ring, p.dev, p.dial, p.bootID, p.version, p.log)
 		rt.SetShareReadOnly(p.shareRO)
+		if p.lastStatus != nil {
+			// Apply the state the pump already reported before the bridge existed.
+			rt.OnSerialStatus(*p.lastStatus)
+		}
 		p.cancel = cancel
 		p.rt = rt
 		p.lastErr = ""
+		if p.cfg.Relay.Insecure {
+			p.log.Warn("relay TLS verification is disabled (insecure); do not use this in production")
+		}
 		p.log.Info("bridge publisher starting", "device_id", p.cfg.Relay.DeviceID, "relay", p.cfg.Relay.URL)
 		go func() {
 			err := rt.Run(ctx)

@@ -16,10 +16,11 @@ import (
 )
 
 type controlFlags struct {
-	session string
-	profile string
-	socket  string
-	timeout time.Duration
+	session  string
+	profile  string
+	socket   string
+	apiToken string
+	timeout  time.Duration
 }
 
 func (c *controlFlags) add(fs *flag.FlagSet) {
@@ -28,19 +29,24 @@ func (c *controlFlags) add(fs *flag.FlagSet) {
 	fs.StringVar(&c.profile, "profile", "", "board profile")
 	fs.StringVar(&c.profile, "b", "", "board profile (shorthand)")
 	fs.StringVar(&c.socket, "socket", "", "explicit API endpoint (unix path or tcp://host:port)")
+	fs.StringVar(&c.apiToken, "api-token", "", "API token for a loopback TCP endpoint (default: from the session file)")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "request timeout")
 }
 
 func (c *controlFlags) client() (*api.Client, error) {
 	endpoint := c.socket
+	token := c.apiToken
 	if endpoint == "" {
-		var err error
-		endpoint, err = api.Lookup(c.session, c.profile)
+		info, err := api.LookupInfo(c.session, c.profile)
 		if err != nil {
 			return nil, err
 		}
+		endpoint = info.Socket
+		if token == "" {
+			token = info.Token
+		}
 	}
-	return api.NewClient(endpoint, c.timeout), nil
+	return api.NewClientWithToken(endpoint, token, c.timeout), nil
 }
 
 // RunStatus implements `ttypal status`.
@@ -107,6 +113,7 @@ func RunSend(args []string, stdout, stderr io.Writer) int {
 	flags.add(fs)
 	wait := fs.Bool("wait", false, "wait for a prompt after sending")
 	prompt := fs.String("prompt", "# ", "prompt to wait for")
+	expect := fs.String("expect", "", "wait for this text before sending (expect_send)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -122,7 +129,17 @@ func RunSend(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	req := map[string]any{"cmd": "send", "data": command}
-	if *wait {
+	switch {
+	case *expect != "" && *wait:
+		req["cmd"] = "expect_send_wait"
+		req["expect"] = *expect
+		req["prompt"] = *prompt
+		req["timeout"] = flags.timeout.Seconds()
+	case *expect != "":
+		req["cmd"] = "expect_send"
+		req["expect"] = *expect
+		req["timeout"] = flags.timeout.Seconds()
+	case *wait:
 		req["cmd"] = "send_wait"
 		req["prompt"] = *prompt
 		req["timeout"] = flags.timeout.Seconds()
@@ -149,7 +166,7 @@ func reorderCtlArgs(args []string) []string {
 	valueFlags := map[string]bool{
 		"-S": true, "--session": true,
 		"-b": true, "--profile": true,
-		"--socket": true, "--timeout": true,
+		"--socket": true, "--timeout": true, "--api-token": true,
 		"--relay": true, "--device": true, "--token": true, "--ca": true,
 	}
 	var flags, positional []string
@@ -188,7 +205,7 @@ func RunCtl(args []string, stdout, stderr io.Writer) int {
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		fmt.Fprintln(stderr, "usage: ttypal ctl status|bridge on|off|status|share rw|ro|log")
+		fmt.Fprintln(stderr, "usage: ttypal ctl status|probe|bridge on|off|status|share rw|ro|log")
 		return 2
 	}
 
@@ -196,6 +213,8 @@ func RunCtl(args []string, stdout, stderr io.Writer) int {
 	switch rest[0] {
 	case "status":
 		req = map[string]any{"cmd": "status"}
+	case "probe":
+		req = map[string]any{"cmd": "probe"}
 	case "bridge":
 		action := "status"
 		if len(rest) > 1 {
@@ -241,6 +260,17 @@ func RunCtl(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "ttypal ctl: %v\n", err)
 		return 1
+	}
+	// probe is a "read the console now" command: print the console text, not
+	// the JSON envelope.
+	if rest[0] == "probe" && resp["status"] == "ok" {
+		if out, ok := resp["output"].(string); ok {
+			fmt.Fprint(stdout, out)
+			if out != "" && !strings.HasSuffix(out, "\n") {
+				fmt.Fprintln(stdout)
+			}
+			return 0
+		}
 	}
 	enc := json.NewEncoder(stdout)
 	_ = enc.Encode(resp)
@@ -294,23 +324,35 @@ func RunTail(args []string, stdout, stderr io.Writer) int {
 			_, _ = f.Seek(offset, io.SeekStart)
 		}
 	}
-	buf := make([]byte, 4096)
+	buf := make([]byte, 64<<10)
 	for {
-		n, err := f.Read(buf)
-		if n > 0 {
-			_, _ = stdout.Write(buf[:n])
-		}
-		if err != nil && err != io.EOF {
-			fmt.Fprintf(stderr, "ttypal tail: %v\n", err)
-			return 1
+		// Drain to EOF on every pass: one 4 KiB read per poll cannot keep up
+		// with a 1.5 Mbaud session (~150 KB/s).
+		for {
+			n, err := f.Read(buf)
+			if n > 0 {
+				if _, werr := stdout.Write(buf[:n]); werr != nil {
+					return 0
+				}
+			}
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				fmt.Fprintf(stderr, "ttypal tail: %v\n", err)
+				return 1
+			}
 		}
 		if !*follow {
 			return 0
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(tailPollInterval)
 	}
 }
 
 var _ = context.Background
 var _ = signal.NotifyContext
 var _ = syscall.SIGTERM
+
+// tailPollInterval is how often `ttypal tail` checks the log for new bytes.
+const tailPollInterval = 50 * time.Millisecond

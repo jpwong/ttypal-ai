@@ -267,3 +267,69 @@
 | test_record_and_stop | 录制命令并停止后返回正确的命令列表 |
 | test_save_binding | 保存绑定后 has_binding 返回 True |
 | test_fkey_escape_map_covers_all_keys | F1-F12 所有键都有 escape sequence 映射 |
+
+## go/internal/relay — relay 状态机（`go test ./internal/relay`）
+
+| 用例 | 说明 |
+|------|------|
+| TestEndToEndForwarding | bridge→relay→client 的 DATA/TX/TX_ACK/STATUS 转发与 DETACH→STREAM_STOP |
+| TestBusySecondClient | 单设备第二个 client 收到 `busy` |
+| TestAuthAndOfflineErrors | 错误设备 token、离线设备、只读 token 请求 rw、错误 client token |
+| TestListDevices | `LIST_RESP` 只返回 ACL 允许的设备 |
+| TestLeaseExpires | 无心跳时租约过期 → `lease_expired`，后续 TX → `read_only` |
+| TestReadOnlyClientCannotWrite | 已 attach 的 ro client 发 TX 被拒，且 bridge 收不到 TX |
+| TestUnknownDeviceIsNotFound | 未知 device_id 返回 `not_found`（不是 `offline`） |
+| TestDeviceClientAllowlist | `[devices.*].clients` 白名单生效，非名单 client 收到 `auth` |
+| TestMissingACLModeIsReadOnly | client ACL 缺省 `mode` 时只能 ro |
+| TestBridgeErrorForwardedToClient | bridge 的 `ERROR`（如本地只读分享）转发给 client |
+| TestMalformedHeartbeatKeepsDeviceState | 畸形 HEARTBEAT 不会把设备状态清零 |
+| TestStreamStopPrecedesNextStreamStart | 旧 client 的 STREAM_STOP 一定先于新 client 的 REPLAY_REQ/STREAM_START |
+| TestMaxConnections | 超过 `limits.max_connections` 的连接被 `ERROR limit` 拒绝 |
+| TestClientPeerKeepsControlFramesAndByteBudget | 控制帧永不丢弃；DATA 队列受字节预算约束并记录 gap |
+| TestLoadTokensRejectsBadFiles | 重复 token、`REPLACE*` 占位 token、非法设备模式被拒绝 |
+| TestRelayAddrUsesJoinHostPort | IPv6 监听地址与缺端口地址的处理 |
+
+## go/internal/bridge — bridge 运行时
+
+| 用例 | 说明 |
+|------|------|
+| TestHelloAndHeartbeat | HELLO/HEARTBEAT 负载字段 |
+| TestReplayLastN / TestReplayGapBeforeOldest / TestReplayChunking | 回放窗口、GAP、分片 |
+| TestReplayReplansAfterRingAdvanced | ring 在等锁期间推进时重新规划，不再拆掉 relay 会话 |
+| TestReplaySkipsWindowAlreadyStreamedLive | 已被直播覆盖的窗口不重复发送，`nextSend` 不回退 |
+| TestMalformedReplayReqIsReportedNotFatal | 畸形 REPLAY_REQ 回 ERROR 而不是断链 |
+| TestWriteFailureAndTimeoutAreReported | 串口写失败/超时返回 STATUS+ERROR，不阻塞调用方 |
+| TestReadOnlyShareRejectsTX | 本地 `share ro` 拒绝远端 TX |
+| TestFlushLiveKicksWhenBacklogRemains | 积压超过一轮 flush 时自我唤醒 |
+
+## go/internal/remote — attach 客户端
+
+| 用例 | 说明 |
+|------|------|
+| TestSourceAttachDataAndTX | ATTACH 握手、DATA 落 ring、TX 送达 |
+| TestSourceDeduplicatesAndDetectsGaps | 按 seq 去重/裁剪重叠，检测缺口并写 marker |
+| TestBridgeGapDoesNotSkipUndeliveredReplay | bridge GAP 不推进 `lastSeq`，重连不会跳过未收到的回放 |
+| TestReadOnlyModeAndLeaseLoss | `--mode ro` 与 `lease_expired` 之后 TX 返回 `ErrReadOnly` |
+
+## go/internal/session / api / app / launcher
+
+| 用例 | 说明 |
+|------|------|
+| TestUpdatesFanOutWakesBothConsumers | 一次设备唤醒同时唤醒 session 与 bridge，不互相饿死 |
+| TestSubscribeAfterCloseDoesNotPanic | 会话关闭后订阅不再 panic |
+| TestReplayIsQueuedBeforeAnyLiveEvent | 回放事件先于并发 flush 的直播事件 |
+| TestLogGetsGapMarkerOnRingOverflow | ring 溢出时日志文件写入 gap marker |
+| TestRunFlushesTailOnShutdown | 退出时补齐尾部数据 |
+| TestLongSendWaitStillGetsAResponse | 超过 10s 的 `send_wait` 仍能拿到响应 |
+| TestOversizedRequestIsRejected | 超长请求行被拒绝 |
+| TestTCPAuthenticationAndOptOut | loopback TCP 端点要求 token |
+| TestSocketAndSessionFilePermissions | socket 与 session 文件均为 0600 |
+| TestSessionFileSymlinkIsNotFollowed | 预置符号链接不会被跟随写入 |
+| TestLoadSessionRejectsForeignEndpoints | 非本目录/非 loopback 的 endpoint 被拒绝 |
+| TestEditLineAcceptsSpace | TUI 编辑框能输入空格（`KeySpace`） |
+| TestInvalidUTF8DoesNotFreezeTheView | 非法 UTF-8 字节不会冻结日志区 |
+| TestSplitAnsiSequenceIsStripped | 跨块 ANSI 序列被正确剥离 |
+| TestToolbarHitTestingUsesDisplayWidth | 工具栏命中区按显示宽度计算 |
+| TestCycleWrapsAtBothEnds | 启动器选项在两端回绕（不 panic） |
+| TestTextFieldAcceptsSpaceAndMultibyteBackspace | 表单文本框支持空格与多字节退格 |
+| TestMouseClickOnShortTerminalHitsTheRightField | 矮终端下鼠标点击命中正确字段 |

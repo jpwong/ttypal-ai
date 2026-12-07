@@ -9,6 +9,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -73,8 +74,17 @@ type Session struct {
 	fanout uint64
 	closed bool
 
+	// flushMu serialises Flush: subscriber bookkeeping is per-subscriber state,
+	// and Flush is exported, so two callers (Run plus a device that flushes on
+	// write) must not interleave.
+	flushMu sync.Mutex
+
 	wake chan struct{}
-	txMu sync.Mutex
+	// updates is the session's own fan-out signal for external consumers (the
+	// bridge publisher). It must not be the device channel: two consumers of a
+	// coalescing channel would each miss half of the wake-ups.
+	updates chan struct{}
+	txMu    sync.Mutex
 }
 
 // New builds a session around an existing ring and device.
@@ -86,13 +96,14 @@ func New(ring *ringbuf.Ring, dev Device, opts Options) *Session {
 		opts.Buffer = 256
 	}
 	return &Session{
-		ring:   ring,
-		dev:    dev,
-		log:    opts.LogWriter,
-		logger: opts.Logger,
-		buf:    opts.Buffer,
-		subs:   make(map[*Subscriber]struct{}),
-		wake:   make(chan struct{}, 1),
+		ring:    ring,
+		dev:     dev,
+		log:     opts.LogWriter,
+		logger:  opts.Logger,
+		buf:     opts.Buffer,
+		subs:    make(map[*Subscriber]struct{}),
+		wake:    make(chan struct{}, 1),
+		updates: make(chan struct{}, 1),
 	}
 }
 
@@ -110,9 +121,20 @@ func (s *Session) PortName() string {
 	return s.dev.PortName()
 }
 
-// Updates mirrors the device wake-ups so the bridge publisher can react to new
-// RX without polling.
-func (s *Session) Updates() <-chan struct{} {
+// Updates is the session's own wake-up signal: it fires after every Flush, so
+// an external consumer (the bridge publisher) never competes with the session
+// for the device's channel. Returning the device channel here would give two
+// consumers one coalescing token, and each would miss half of the wake-ups.
+func (s *Session) Updates() <-chan struct{} { return s.updates }
+
+func (s *Session) notifyUpdates() {
+	select {
+	case s.updates <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Session) deviceUpdates() <-chan struct{} {
 	if s.dev == nil {
 		return nil
 	}
@@ -143,10 +165,12 @@ func (s *Session) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			// Do not lose the tail of the stream on shutdown.
+			s.Flush()
 			s.Close()
 			return
 		case <-s.wake:
-		case <-s.Updates():
+		case <-s.deviceUpdates():
 		}
 		s.Flush()
 	}
@@ -154,6 +178,9 @@ func (s *Session) Run(ctx context.Context) {
 
 // Flush publishes all bytes appended since the last call.
 func (s *Session) Flush() {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -162,16 +189,20 @@ func (s *Session) Flush() {
 	st := s.ring.Stats()
 	if s.fanout >= st.NextSeq {
 		s.mu.Unlock()
+		s.notifyUpdates()
 		return
 	}
 	from := s.fanout
+	var lost uint64
 	if from < st.OldestSeq {
+		lost = st.OldestSeq - from
 		from = st.OldestSeq
 	}
 	to := st.NextSeq
 	data, err := s.ring.Snapshot(from, to)
 	if err != nil {
 		s.mu.Unlock()
+		s.notifyUpdates()
 		return
 	}
 	s.fanout = to
@@ -182,6 +213,13 @@ func (s *Session) Flush() {
 	s.mu.Unlock()
 
 	if s.log != nil {
+		if lost > 0 {
+			// The log file is what `ttypal tail` follows, so a gap has to be
+			// visible there as well (design section 5.5).
+			if _, err := fmt.Fprintf(s.log, "\r\n[ttypal] gap: lost %d bytes\r\n", lost); err != nil {
+				s.logger.Warn("session log gap marker failed", "err", err)
+			}
+		}
 		if _, err := s.log.Write(data); err != nil {
 			s.logger.Warn("session log write failed", "err", err)
 		}
@@ -189,6 +227,7 @@ func (s *Session) Flush() {
 	for _, sub := range subs {
 		sub.deliver(from, data)
 	}
+	s.notifyUpdates()
 }
 
 // Subscribe registers a consumer. When lastN > 0 the ring history is replayed
@@ -227,9 +266,18 @@ func (s *Session) SubscribeFrom(from uint64) *Subscriber {
 		nextSeq: liveFrom,
 	}
 	sub.C = sub.ch
+	if s.closed {
+		// The session is gone: hand back a closed subscriber instead of writing
+		// to the nil subscriber map.
+		s.mu.Unlock()
+		sub.close()
+		return sub
+	}
 	s.subs[sub] = struct{}{}
-	s.mu.Unlock()
 
+	// Queue the replay while the lock is still held so a concurrent Flush cannot
+	// deliver a live event ahead of the history. The channel is fresh and has a
+	// capacity of at least one, so this cannot block.
 	if len(replay) > 0 || replayGap > 0 {
 		sub.ch <- Event{
 			Seq:  from,
@@ -237,6 +285,7 @@ func (s *Session) SubscribeFrom(from uint64) *Subscriber {
 			Gap:  replayGap,
 		}
 	}
+	s.mu.Unlock()
 	return sub
 }
 

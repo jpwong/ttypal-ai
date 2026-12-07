@@ -25,6 +25,10 @@ type Config struct {
 	Buffer    Buffer        `toml:"buffer"`
 	Reconnect Reconnect     `toml:"reconnect"`
 	Log       Log           `toml:"log"`
+
+	// Warnings collects non-fatal problems found while loading (unknown keys,
+	// ignored values). It is never read from the TOML file.
+	Warnings []string `toml:"-"`
 }
 
 // Relay is the [relay] section.
@@ -39,7 +43,9 @@ type Relay struct {
 
 // Buffer is the [buffer] section.
 type Buffer struct {
-	HistoryBytes   int `toml:"history_bytes"`
+	HistoryBytes int `toml:"history_bytes"`
+	// SendQueueBytes is reserved: the bridge streams straight from the ring and
+	// has no separate send queue, so this value is currently ignored.
 	SendQueueBytes int `toml:"send_queue_bytes"`
 	MaxDataBytes   int `toml:"max_data_bytes"`
 	MaxReplayBytes int `toml:"max_replay_bytes"`
@@ -125,8 +131,12 @@ func Read(path string) (Config, error) {
 	}
 
 	if _, err := os.Stat(path); err == nil {
-		if _, err := toml.DecodeFile(path, &cfg); err != nil {
+		md, err := toml.DecodeFile(path, &cfg)
+		if err != nil {
 			return cfg, fmt.Errorf("config: parse %s: %w", path, err)
+		}
+		for _, key := range md.Undecoded() {
+			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("unknown config key %q ignored", key.String()))
 		}
 	} else if !os.IsNotExist(err) {
 		return cfg, fmt.Errorf("config: stat %s: %w", path, err)
@@ -134,14 +144,16 @@ func Read(path string) (Config, error) {
 		return cfg, fmt.Errorf("config: file not found: %s", path)
 	}
 
+	// Paths may use $VAR or %VAR% on every platform.
 	cfg.Log.Dir = expandPath(cfg.Log.Dir)
+	cfg.Relay.CAFile = expandPath(cfg.Relay.CAFile)
 	return cfg, nil
 }
 
 // expandPath expands both $VAR and Windows-style %VAR% in paths.
 func expandPath(s string) string {
 	s = os.ExpandEnv(s)
-	for {
+	for i := 0; i < 8; i++ {
 		start := strings.Index(s, "%")
 		if start < 0 {
 			return s
@@ -152,11 +164,12 @@ func expandPath(s string) string {
 		}
 		name := s[start+1 : start+1+end]
 		val, ok := os.LookupEnv(name)
-		if !ok {
+		if !ok || val == "" {
 			return s
 		}
 		s = s[:start] + val + s[start+1+end+1:]
 	}
+	return s
 }
 
 // ApplyEnv applies environment overrides (currently the relay token).
@@ -178,14 +191,25 @@ func (c *Config) Validate() error {
 	if err != nil || (u.Scheme != "tls" && u.Scheme != "tls+tcp") || u.Host == "" {
 		return fmt.Errorf("config: relay.url must be tls://host:port, got %q", c.Relay.URL)
 	}
+	if u.Port() == "" {
+		// Without a port the dialer would retry forever on "missing port".
+		return fmt.Errorf("config: relay.url must include a port, got %q", c.Relay.URL)
+	}
 	if c.Serial.Baud <= 0 {
 		return fmt.Errorf("config: serial.baud must be positive")
 	}
 	if c.Serial.DataBits != 5 && c.Serial.DataBits != 6 && c.Serial.DataBits != 7 && c.Serial.DataBits != 8 {
 		return fmt.Errorf("config: serial.data_bits must be 5..8")
 	}
-	if c.Buffer.HistoryBytes < 0 {
-		return fmt.Errorf("config: buffer.history_bytes must be >= 0")
+	if err := serial.ValidateFraming(c.Serial); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if c.Buffer.HistoryBytes <= 0 {
+		return fmt.Errorf("config: buffer.history_bytes must be > 0 (a ring of 0 cannot replay anything)")
+	}
+	const maxHistoryBytes = 1 << 30
+	if c.Buffer.HistoryBytes > maxHistoryBytes {
+		return fmt.Errorf("config: buffer.history_bytes must be <= %d", maxHistoryBytes)
 	}
 	if c.Buffer.MaxDataBytes <= 0 {
 		c.Buffer.MaxDataBytes = Default().Buffer.MaxDataBytes
@@ -207,6 +231,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Reconnect.HeartbeatTimeoutS <= 0 {
 		c.Reconnect.HeartbeatTimeoutS = Default().Reconnect.HeartbeatTimeoutS
+	}
+	if c.Reconnect.HeartbeatTimeoutS <= c.Reconnect.HeartbeatS {
+		return fmt.Errorf("config: reconnect.heartbeat_timeout_s must be greater than reconnect.heartbeat_s")
+	}
+	if c.Buffer.SendQueueBytes != 0 {
+		c.Warnings = append(c.Warnings, "buffer.send_queue_bytes is reserved and ignored")
 	}
 	return nil
 }

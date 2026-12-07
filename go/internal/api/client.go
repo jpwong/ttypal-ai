@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -15,15 +14,22 @@ import (
 // Client talks to a local ttypal API endpoint (unix path or tcp://host:port).
 type Client struct {
 	endpoint string
+	token    string
 	timeout  time.Duration
 }
 
 // NewClient builds a one-shot request client.
 func NewClient(endpoint string, timeout time.Duration) *Client {
+	return NewClientWithToken(endpoint, "", timeout)
+}
+
+// NewClientWithToken builds a client that authenticates with token. The loopback
+// TCP endpoint requires it; UNIX sockets do not.
+func NewClientWithToken(endpoint, token string, timeout time.Duration) *Client {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	return &Client{endpoint: endpoint, timeout: timeout}
+	return &Client{endpoint: endpoint, token: token, timeout: timeout}
 }
 
 // Endpoint returns the resolved endpoint.
@@ -38,6 +44,9 @@ func (c *Client) Request(req map[string]any) (map[string]any, error) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(c.timeout))
 
+	if c.token != "" {
+		req = cloneWithToken(req, c.token)
+	}
 	data, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -59,6 +68,16 @@ func (c *Client) Request(req map[string]any) (map[string]any, error) {
 	return resp, nil
 }
 
+func cloneWithToken(req map[string]any, token string) map[string]any {
+	out := make(map[string]any, len(req)+1)
+	for k, v := range req {
+		out[k] = v
+	}
+	// "auth" rather than "token": the latter is the bridge device token.
+	out["auth"] = token
+	return out
+}
+
 func dialEndpoint(endpoint string, timeout time.Duration) (net.Conn, error) {
 	if strings.HasPrefix(endpoint, "tcp://") {
 		return net.DialTimeout("tcp", strings.TrimPrefix(endpoint, "tcp://"), timeout)
@@ -69,17 +88,27 @@ func dialEndpoint(endpoint string, timeout time.Duration) (net.Conn, error) {
 // Lookup resolves a session endpoint by name or board profile. With neither,
 // exactly one live session file must exist.
 func Lookup(session, profile string) (string, error) {
+	info, err := LookupInfo(session, profile)
+	if err != nil {
+		return "", err
+	}
+	return info.Socket, nil
+}
+
+// LookupInfo is Lookup but returns the whole session record, including the
+// token needed by the loopback TCP endpoint.
+func LookupInfo(session, profile string) (SessionInfo, error) {
 	if session != "" {
 		info, ok := LoadSession(session)
 		if !ok {
-			return "", fmt.Errorf("session %q not found", session)
+			return SessionInfo{}, fmt.Errorf("session %q not found", session)
 		}
-		return info.Socket, nil
+		return info, nil
 	}
 
 	entries, err := os.ReadDir(Dir())
 	if err != nil {
-		return "", fmt.Errorf("api: read %s: %w", Dir(), err)
+		return SessionInfo{}, fmt.Errorf("api: read %s: %w", Dir(), err)
 	}
 	type match struct {
 		name string
@@ -92,12 +121,8 @@ func Lookup(session, profile string) (string, error) {
 			continue
 		}
 		name = strings.TrimSuffix(name, ".session")
-		data, err := os.ReadFile(filepath.Join(Dir(), e.Name()))
-		if err != nil {
-			continue
-		}
-		var info SessionInfo
-		if json.Unmarshal(data, &info) != nil || info.Socket == "" {
+		info, ok := LoadSession(name)
+		if !ok {
 			continue
 		}
 		if profile != "" && info.Profile != profile {
@@ -109,28 +134,35 @@ func Lookup(session, profile string) (string, error) {
 	switch len(matches) {
 	case 0:
 		if profile != "" {
-			return "", fmt.Errorf("no session for profile %q", profile)
+			return SessionInfo{}, fmt.Errorf("no session for profile %q", profile)
 		}
-		return "", fmt.Errorf("no active ttypal session")
+		return SessionInfo{}, fmt.Errorf("no active ttypal session")
 	case 1:
-		return matches[0].info.Socket, nil
+		return matches[0].info, nil
 	default:
 		names := make([]string, 0, len(matches))
 		for _, m := range matches {
 			names = append(names, m.name)
 		}
-		return "", fmt.Errorf("multiple sessions (%s), use -S to choose", strings.Join(names, ", "))
+		return SessionInfo{}, fmt.Errorf("multiple sessions (%s), use -S to choose", strings.Join(names, ", "))
 	}
 }
 
-// LoadSession reads one session metadata file.
+// LoadSession reads one session metadata file. Files that are not regular,
+// not owned by this user, or that point somewhere unexpected are rejected: the
+// directory is shared, so a planted file must not redirect our requests.
 func LoadSession(name string) (SessionInfo, bool) {
-	data, err := os.ReadFile(SessionPath(name))
+	path := SessionPath(name)
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || !ownedByCurrentUser(fi) {
+		return SessionInfo{}, false
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return SessionInfo{}, false
 	}
 	var info SessionInfo
-	if err := json.Unmarshal(data, &info); err != nil || info.Socket == "" {
+	if err := json.Unmarshal(data, &info); err != nil || !ValidSocket(info.Socket) {
 		return SessionInfo{}, false
 	}
 	return info, true

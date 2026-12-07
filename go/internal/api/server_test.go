@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -233,5 +235,365 @@ func TestBadJSON(t *testing.T) {
 	}
 	if resp["code"] != "bad_request" {
 		t.Fatalf("resp = %v", resp)
+	}
+}
+
+func TestLongSendWaitStillGetsAResponse(t *testing.T) {
+	_, _, socket := startAPI(t)
+
+	// The request must survive longer than the 10 s read deadline: the response
+	// write gets its own deadline.
+	c := dialTest(t, socket)
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+	req := map[string]any{"cmd": "send_wait", "data": "sleep", "prompt": "never-matches", "timeout": 12}
+	if err := json.NewEncoder(c).Encode(req); err != nil {
+		t.Fatal(err)
+	}
+	var resp map[string]any
+	if err := json.NewDecoder(c).Decode(&resp); err != nil {
+		t.Fatalf("no response after a 12 s wait: %v", err)
+	}
+	if resp["code"] != "wait_timeout" {
+		t.Fatalf("resp = %v, want wait_timeout", resp)
+	}
+}
+
+func TestOversizedRequestIsRejected(t *testing.T) {
+	_, _, socket := startAPI(t)
+
+	c := dialTest(t, socket)
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	blob := strings.Repeat("a", maxRequestLine+64)
+	if _, err := c.Write([]byte(`{"cmd":"send","data":"` + blob + `"}`)); err != nil {
+		t.Fatal(err)
+	}
+	var resp map[string]any
+	if err := json.NewDecoder(c).Decode(&resp); err != nil {
+		t.Fatalf("no response: %v", err)
+	}
+	if resp["code"] != "bad_request" {
+		t.Fatalf("resp = %v, want bad_request", resp)
+	}
+}
+
+func TestTCPAuthenticationAndOptOut(t *testing.T) {
+	ring := ringbuf.New(1024, "boot")
+	dev := &echoDevice{ring: ring}
+	sess := session.New(ring, dev, session.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	dev.sess = sess
+	backend := &testBackend{sess: sess, dev: dev, logPath: "/tmp/test.log", share: "rw"}
+
+	srv := New(backend, "ttypal-test-tcp-"+t.Name(), "test", "COM5", 1500000,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv.network, srv.address = "tcp", "127.0.0.1:0"
+	srv.requireToken = true
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+
+	info, ok := LoadSession(srv.name)
+	if !ok {
+		t.Fatal("session file not readable")
+	}
+	if info.Token == "" {
+		t.Fatal("TCP session file must carry a token")
+	}
+
+	// Without the token the request is refused.
+	anon := NewClient(srv.SocketPath(), 3*time.Second)
+	if resp, err := anon.Request(map[string]any{"cmd": "status"}); err != nil {
+		t.Fatal(err)
+	} else if resp["code"] != "unauthorized" {
+		t.Fatalf("anonymous resp = %v, want unauthorized", resp)
+	}
+
+	// With the token it works.
+	authed := NewClientWithToken(srv.SocketPath(), info.Token, 3*time.Second)
+	if resp, err := authed.Request(map[string]any{"cmd": "status"}); err != nil {
+		t.Fatal(err)
+	} else if resp["status"] != "ok" {
+		t.Fatalf("authed resp = %v", resp)
+	}
+}
+
+func TestSocketAndSessionFilePermissions(t *testing.T) {
+	_, _, socket := startAPI(t)
+
+	fi, err := os.Stat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Fatalf("socket mode = %v, want 0600", fi.Mode().Perm())
+	}
+
+	sfi, err := os.Stat(SessionPath("ttypal-test-" + t.Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && sfi.Mode().Perm() != 0o600 {
+		t.Fatalf("session file mode = %v, want 0600", sfi.Mode().Perm())
+	}
+}
+
+func TestSessionFileSymlinkIsNotFollowed(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	name := "ttypal-test-symlink"
+	path := SessionPath(name)
+	_ = os.Remove(path)
+	if err := os.Symlink(victim, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+
+	if err := WriteSession(name, SessionInfo{Socket: SocketPath(name), PID: 1}); err != nil {
+		t.Fatalf("WriteSession: %v", err)
+	}
+	data, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "keep me" {
+		t.Fatalf("symlink was followed: victim = %q", data)
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.Mode().IsRegular() {
+		t.Fatalf("session path is not a regular file: %v", fi.Mode())
+	}
+}
+
+func TestLoadSessionRejectsForeignEndpoints(t *testing.T) {
+	name := "ttypal-test-foreign"
+	path := SessionPath(name)
+	t.Cleanup(func() { _ = os.Remove(path) })
+
+	for _, socket := range []string{
+		"/tmp/evil.sock",
+		"tcp://10.0.0.5:1234",
+		"relative.sock",
+		"",
+	} {
+		if err := os.WriteFile(path, []byte(`{"socket":"`+socket+`","pid":1}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := LoadSession(name); ok {
+			t.Fatalf("LoadSession accepted endpoint %q", socket)
+		}
+	}
+
+	if err := os.WriteFile(path, []byte(`{"socket":"`+SocketPath(name)+`","pid":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := LoadSession(name); !ok {
+		t.Fatal("LoadSession rejected a legitimate endpoint")
+	}
+}
+
+// delayedMarkerDevice echoes the command immediately and prints the real marker
+// a moment later, like a board that echoes input and then runs it.
+type delayedMarkerDevice struct {
+	mu      sync.Mutex
+	buf     []byte
+	ring    *ringbuf.Ring
+	sess    *session.Session
+	marker  string
+	delay   time.Duration
+	flushed chan struct{}
+}
+
+func (d *delayedMarkerDevice) Write(p []byte) error {
+	d.mu.Lock()
+	d.buf = append(d.buf, p...)
+	d.mu.Unlock()
+	d.ring.Write(p) // device echo
+	d.sess.Flush()
+	go func() {
+		time.Sleep(d.delay)
+		d.ring.Write([]byte("real " + d.marker + "\r\n# "))
+		d.sess.Flush()
+		close(d.flushed)
+	}()
+	return nil
+}
+
+func (d *delayedMarkerDevice) PortName() string         { return "COM5" }
+func (d *delayedMarkerDevice) Updates() <-chan struct{} { return nil }
+
+func startAPIWith(t *testing.T, dev session.Device, ring *ringbuf.Ring) (*Server, string) {
+	t.Helper()
+	sess := session.New(ring, dev, session.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if d, ok := dev.(*delayedMarkerDevice); ok {
+		d.sess = sess
+	}
+	backend := &testBackend{sess: sess, logPath: "/tmp/test.log", share: "rw"}
+	name := "ttypal-test-" + t.Name()
+	srv := New(backend, name, "test", "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	return srv, srv.SocketPath()
+}
+
+func TestSendWaitIgnoresPromptInsideCommandEcho(t *testing.T) {
+	ring := ringbuf.New(4096, "boot")
+	dev := &delayedMarkerDevice{ring: ring, marker: "__DONE__", delay: 50 * time.Millisecond, flushed: make(chan struct{})}
+	_, socket := startAPIWith(t, dev, ring)
+
+	// The command echo contains the prompt; the wait must not complete on it.
+	resp := call(t, socket, map[string]any{
+		"cmd":     "send_wait",
+		"data":    "echo __DONE__",
+		"prompt":  "__DONE__",
+		"timeout": 2,
+	})
+	<-dev.flushed
+	if resp["status"] != "ok" {
+		t.Fatalf("resp = %v, want ok", resp)
+	}
+	out, _ := resp["output"].(string)
+	if !strings.Contains(out, "real __DONE__") {
+		t.Fatalf("completed on the command echo: output = %q", out)
+	}
+}
+
+func TestSendWaitTimesOutWhenOnlyTheEchoContainsThePrompt(t *testing.T) {
+	ring := ringbuf.New(4096, "boot")
+	dev := &echoDevice{ring: ring}
+	sess := session.New(ring, dev, session.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	dev.sess = sess
+	backend := &testBackend{sess: sess, logPath: "/tmp/test.log", share: "rw"}
+	name := "ttypal-test-" + t.Name()
+	srv := New(backend, name, "test", "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+
+	// echoDevice echoes the command and prints "# " only: the prompt never
+	// appears outside the echo, so this must time out.
+	resp := call(t, srv.SocketPath(), map[string]any{
+		"cmd":     "send_wait",
+		"data":    "echo __DONE__",
+		"prompt":  "__DONE__",
+		"timeout": 0.3,
+	})
+	if resp["code"] != "wait_timeout" {
+		t.Fatalf("resp = %v, want wait_timeout (prompt matched inside the echo)", resp)
+	}
+}
+
+func TestClosingAnOlderSessionKeepsTheNewerSocket(t *testing.T) {
+	ring := ringbuf.New(1024, "boot")
+	dev := &echoDevice{ring: ring}
+	sess := session.New(ring, dev, session.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	dev.sess = sess
+	backend := &testBackend{sess: sess, logPath: "/tmp/test.log", share: "rw"}
+
+	name := "ttypal-test-" + t.Name()
+	newServer := func() *Server {
+		return New(backend, name, "test", "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}
+
+	old := newServer()
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	young := newServer()
+	if err := young.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(young.Close)
+
+	// The older session must not delete the socket the newer one owns.
+	old.Close()
+	if _, err := os.Stat(young.SocketPath()); err != nil {
+		t.Fatalf("newer session lost its socket: %v", err)
+	}
+	if resp, err := NewClient(young.SocketPath(), 3*time.Second).Request(map[string]any{"cmd": "status"}); err != nil {
+		t.Fatalf("newer session unusable: %v", err)
+	} else if resp["status"] != "ok" {
+		t.Fatalf("resp = %v", resp)
+	}
+}
+
+// roundTrip is call without t.Fatal, so it can be used from a goroutine.
+func roundTrip(socket string, req map[string]any, timeout time.Duration) (map[string]any, error) {
+	c, err := net.Dial("unix", socket)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(timeout))
+	if err := json.NewEncoder(c).Encode(req); err != nil {
+		return nil, err
+	}
+	var resp map[string]any
+	if err := json.NewDecoder(c).Decode(&resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+func TestExpectSendAndExpectSendWait(t *testing.T) {
+	_, backend, socket := startAPI(t)
+	ring := backend.sess.Ring()
+
+	// expect_send: the expected text only appears after the request starts.
+	done := make(chan struct{})
+	var resp map[string]any
+	var reqErr error
+	go func() {
+		defer close(done)
+		resp, reqErr = roundTrip(socket, map[string]any{
+			"cmd": "expect_send", "expect": "login: ", "data": "root", "timeout": 2,
+		}, 5*time.Second)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	ring.Write([]byte("board login: "))
+	backend.sess.Flush()
+	<-done
+	if reqErr != nil {
+		t.Fatal(reqErr)
+	}
+	if resp["status"] != "ok" {
+		t.Fatalf("expect_send = %v", resp)
+	}
+	if got := string(backend.dev.Written()); got != "root\r\n" {
+		t.Fatalf("written = %q, want root\\r\\n after the expect text", got)
+	}
+
+	// expect_send_wait: wait, send, then wait for the prompt after the echo.
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		resp, reqErr = roundTrip(socket, map[string]any{
+			"cmd": "expect_send_wait", "expect": "Password: ", "data": "secret",
+			"prompt": "# ", "timeout": 2,
+		}, 5*time.Second)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	ring.Write([]byte("Password: "))
+	backend.sess.Flush()
+	<-done
+	if reqErr != nil {
+		t.Fatal(reqErr)
+	}
+	if resp["status"] != "ok" {
+		t.Fatalf("expect_send_wait = %v", resp)
+	}
+	if got := string(backend.dev.Written()); !strings.HasSuffix(got, "secret\r\n") {
+		t.Fatalf("written = %q, want a trailing secret\\r\\n", got)
 	}
 }

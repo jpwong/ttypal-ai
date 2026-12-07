@@ -227,3 +227,47 @@ func TestNextDelay(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestWriteIsNeverRacedByClose(t *testing.T) {
+	ring := ringbuf.New(16, "boot")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	port := newFakePort(1)
+	port.writeFn = func(b []byte) (int, error) {
+		close(started)
+		<-release
+		return len(b), nil
+	}
+
+	p := New(func() (Port, string, error) { return port, "COM7", nil }, ring, Config{}, nil, nil)
+	p.setPort(port, "COM7")
+
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- p.Write([]byte("x")) }()
+	<-started
+
+	// Closing while a write is in flight must be skipped, not raced.
+	p.closePort(port)
+	select {
+	case <-port.closed:
+		t.Fatal("port was closed while a write was in flight")
+	default:
+	}
+
+	close(release)
+	if err := <-writeDone; err != nil {
+		t.Fatalf("write = %v", err)
+	}
+
+	p.closePort(port)
+	select {
+	case <-port.closed:
+	default:
+		t.Fatal("port was not closed after the write finished")
+	}
+
+	p.setPort(nil, "")
+	if err := p.Write([]byte("y")); !errors.Is(err, ErrOffline) {
+		t.Fatalf("want ErrOffline after the port went away, got %v", err)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -31,6 +32,12 @@ func main() {
 }
 
 func run(out, host string, days int) error {
+	if strings.TrimSpace(host) == "" {
+		return fmt.Errorf("--host must not be empty")
+	}
+	if days <= 0 {
+		return fmt.Errorf("--days must be positive, got %d", days)
+	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
@@ -41,8 +48,12 @@ func run(out, host string, days int) error {
 	if err != nil {
 		return err
 	}
+	caSerial, err := randomSerial()
+	if err != nil {
+		return err
+	}
 	caTpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
+		SerialNumber:          caSerial,
 		Subject:               pkix.Name{CommonName: "ttypal dev CA"},
 		NotBefore:             notBefore,
 		NotAfter:              notAfter,
@@ -58,17 +69,25 @@ func run(out, host string, days int) error {
 	if err != nil {
 		return err
 	}
+	caKeyDER, err := x509.MarshalECPrivateKey(caKey)
+	if err != nil {
+		return err
+	}
 
 	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return err
 	}
+	serverSerial, err := randomSerial()
+	if err != nil {
+		return err
+	}
 	serverTpl := &x509.Certificate{
-		SerialNumber: big.NewInt(2),
+		SerialNumber: serverSerial,
 		Subject:      pkix.Name{CommonName: host},
 		NotBefore:    notBefore,
 		NotAfter:     notAfter,
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	if ip := net.ParseIP(host); ip != nil {
@@ -92,14 +111,24 @@ func run(out, host string, days int) error {
 	if err := writePEM(filepath.Join(out, "ca.pem"), "CERTIFICATE", caDER, 0o644); err != nil {
 		return err
 	}
+	// Keep the CA key so a leaf can be re-issued without invalidating every
+	// pinned ca_file on the bridges and clients.
+	if err := writePEM(filepath.Join(out, "ca.key"), "EC PRIVATE KEY", caKeyDER, 0o600); err != nil {
+		return err
+	}
 	if err := writePEM(filepath.Join(out, "server.crt"), "CERTIFICATE", serverDER, 0o644); err != nil {
 		return err
 	}
 	if err := writePEM(filepath.Join(out, "server.key"), "EC PRIVATE KEY", keyDER, 0o600); err != nil {
 		return err
 	}
-	fmt.Printf("wrote %s/{ca.pem,server.crt,server.key}\n", out)
+	fmt.Printf("wrote %s/{ca.pem,ca.key,server.crt,server.key}\n", out)
 	return nil
+}
+
+func randomSerial() (*big.Int, error) {
+	limit := new(big.Int).Lsh(big.NewInt(1), 128)
+	return rand.Int(rand.Reader, limit)
 }
 
 func writePEM(path, blockType string, der []byte, mode os.FileMode) error {
@@ -107,6 +136,15 @@ func writePEM(path, blockType string, der []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return pem.Encode(f, &pem.Block{Type: blockType, Bytes: der})
+	// O_CREATE only applies the mode to a new file: an existing key that was
+	// created world-readable must be tightened explicitly.
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := pem.Encode(f, &pem.Block{Type: blockType, Bytes: der}); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }

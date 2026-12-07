@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/jpwong/ttypal-ai/go/internal/ringbuf"
 	"github.com/jpwong/ttypal-ai/go/internal/serial"
@@ -243,5 +244,85 @@ func TestScrollClamped(t *testing.T) {
 	m.scrollBy(-100)
 	if m.scroll != 0 {
 		t.Fatalf("scroll = %d", m.scroll)
+	}
+}
+
+func TestEditLineAcceptsSpace(t *testing.T) {
+	m, dev := newTestTUI()
+
+	// bubbletea reports a typed space as KeySpace, not KeyRunes.
+	m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("uname")})
+	m.handleKey(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+	m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("-a")})
+	m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+
+	if got := string(dev.written()); got != "uname -a\r" {
+		t.Fatalf("written = %q, want %q", got, "uname -a\r")
+	}
+}
+
+func TestInvalidUTF8DoesNotFreezeTheView(t *testing.T) {
+	m := &tuiModel{}
+	m.feed([]byte("boot ok\n"))
+	m.feed([]byte("garbage\xffmore\n"))
+	m.feed([]byte("hello world\n"))
+	m.feed([]byte("still alive\n"))
+
+	if len(m.lines) < 4 {
+		t.Fatalf("view froze after an invalid byte: lines=%q pending=%d", m.lines, len(m.pending))
+	}
+	if len(m.pending) > 4 {
+		t.Fatalf("pending grew to %d bytes", len(m.pending))
+	}
+	if m.lines[len(m.lines)-1] != "still alive" {
+		t.Fatalf("last line = %q", m.lines[len(m.lines)-1])
+	}
+}
+
+func TestSplitAnsiSequenceIsStripped(t *testing.T) {
+	m := &tuiModel{}
+	m.feed([]byte("a\x1b[3"))
+	m.feed([]byte("1mb\x1b[0m\n"))
+
+	if len(m.lines) != 1 || m.lines[0] != "ab" {
+		t.Fatalf("lines = %#v, want [ab]", m.lines)
+	}
+}
+
+func TestToolbarHitTestingUsesDisplayWidth(t *testing.T) {
+	m, _ := newTestTUI()
+	m.width, m.height = 120, 20
+	m.lines = []string{"one", "two"}
+
+	toolbar, buttons := m.toolbar()
+	visual := func(label string) int {
+		idx := strings.Index(toolbar, label)
+		if idx < 0 {
+			t.Fatalf("label %q not in toolbar %q", label, toolbar)
+		}
+		return runewidth.StringWidth(toolbar[:idx])
+	}
+	for _, b := range buttons {
+		if want := visual(b.label); b.x != want {
+			t.Fatalf("button %q x = %d, rendered at column %d", b.label, b.x, want)
+		}
+	}
+
+	// Clicking the first cell of [Clear] must clear, not toggle focus.
+	clearX := visual("[Clear]")
+	m.focusLog = false
+	m.handleMouse(tea.MouseMsg{
+		X: clearX, Y: m.logHeight() + 1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
+	})
+	if len(m.lines) != 0 {
+		t.Fatalf("click on [Clear] did not clear: %v", m.lines)
+	}
+
+	// And the first cell of [Quit] must quit.
+	quitX := visual("[Quit]")
+	if _, cmd := m.handleMouse(tea.MouseMsg{
+		X: quitX, Y: m.logHeight() + 1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
+	}); cmd == nil {
+		t.Fatal("click on [Quit] did not quit")
 	}
 }

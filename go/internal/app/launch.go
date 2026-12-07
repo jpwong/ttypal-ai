@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -45,7 +46,9 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 		if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err == nil {
 			if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 				defer f.Close()
-				logWriter = io.MultiWriter(f, stderr)
+				// The launcher always ends up in a full-screen TUI, so nothing may
+				// be written to stderr while the program runs.
+				logWriter = f
 			}
 		}
 	}
@@ -55,7 +58,7 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 	defer root.cleanup()
 
 	if _, err := tea.NewProgram(root, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
-		fmt.Fprintf(logWriter, "ttypal launcher: %v\n", err)
+		fmt.Fprintf(stderr, "ttypal launcher: %v\n", err)
 		return 1
 	}
 	return 0
@@ -159,12 +162,17 @@ func startLauncherSession(st launcher.Settings, logger *slog.Logger) (*clientRun
 			return nil, err
 		}
 	}
+	var pubRef atomic.Pointer[publisher]
 	dev := pump.New(
 		func() (pump.Port, string, error) { return serial.OpenNamed(scfg) },
 		ring,
 		pump.DefaultConfig(),
 		logger,
-		nil,
+		func(status pump.Status) {
+			if p := pubRef.Load(); p != nil {
+				p.OnSerialStatus(status)
+			}
+		},
 	)
 	sess := session.New(ring, dev, session.Options{LogWriter: logFile, Logger: logger})
 	rt.sess = sess
@@ -193,6 +201,7 @@ func startLauncherSession(st launcher.Settings, logger *slog.Logger) (*clientRun
 		c.Relay.URL = st.Relay
 		c.Relay.DeviceID = st.Device
 		c.Relay.Token = st.Token
+		c.Relay.CAFile = st.CAFile
 		c.Relay.Insecure = st.Insecure
 		if err := c.Validate(); err != nil {
 			rt.Close()
@@ -211,6 +220,7 @@ func startLauncherSession(st launcher.Settings, logger *slog.Logger) (*clientRun
 	}
 
 	rt.pub = newPublisher(ctx, pubCfg, scfg, ring, sess, dial, bootID, version.Version, logger, st.Share == "ro")
+	pubRef.Store(rt.pub)
 	if st.Bridge && st.BridgeOnStart {
 		if err := rt.pub.SetEnabled(true); err != nil {
 			rt.Close()

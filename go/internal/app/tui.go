@@ -15,7 +15,7 @@ import (
 	"github.com/jpwong/ttypal-ai/go/internal/session"
 )
 
-var ansiRE = regexp.MustCompile(`\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]*?(?:\x07|\x1b\\))`)
+var ansiRE = regexp.MustCompile(`\x1b(?:\[[0-9;:?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*?(?:\x07|\x1b\\))`)
 
 func decideTUI(force, disable, raw bool) bool {
 	if raw || disable {
@@ -209,6 +209,12 @@ func (m *tuiModel) handleEditKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.input = append(m.input, r)
 			}
 		}
+		return m, nil
+	}
+	// bubbletea reports a typed space as KeySpace, not KeyRunes; without this
+	// case the edit line silently swallows every space.
+	if k.Type == tea.KeySpace && !k.Alt {
+		m.input = append(m.input, ' ')
 	}
 	return m, nil
 }
@@ -374,9 +380,12 @@ func (m *tuiModel) toolbar() (string, []toolbarButton) {
 			b.WriteString("  ")
 			x += 2
 		}
-		buttons = append(buttons, toolbarButton{label: d.label, x: x, width: len(d.label), action: d.action})
+		// Widths are in terminal cells: labels contain CJK, so len() would
+		// shift every following button's hit area to the right.
+		w := runewidth.StringWidth(d.label)
+		buttons = append(buttons, toolbarButton{label: d.label, x: x, width: w, action: d.action})
 		b.WriteString(d.label)
-		x += len(d.label)
+		x += w
 	}
 	return b.String(), buttons
 }
@@ -425,19 +434,70 @@ func (m *tuiModel) statusText() string {
 func (m *tuiModel) feed(data []byte) {
 	raw := append(m.pending, data...)
 	m.pending = nil
-	text := ansiRE.ReplaceAllString(string(raw), "")
 
-	for len(text) > 0 && !utf8.ValidString(text) {
-		idx := len(text) - 1
-		for idx > 0 && !utf8.ValidString(text[:idx]) {
-			idx--
-		}
-		m.pending = []byte(text[idx:])
-		text = text[:idx]
+	// ANSI stripping has to happen on the joined buffer: an escape sequence
+	// split across two events must not leak "[31m" into the log.
+	text := ansiRE.ReplaceAllString(string(raw), "")
+	if hold := trailingEscapePrefix(text); hold != "" {
+		text = text[:len(text)-len(hold)]
+		m.pending = append([]byte(hold), m.pending...)
 	}
+
+	// Keep only a trailing *incomplete* rune (at most 3 bytes) for the next
+	// chunk. Bytes that can never start a rune must not be deferred, or one
+	// stray 0xff freezes the view forever and grows pending without bound.
+	if !utf8.ValidString(text) {
+		cut := len(text)
+		for i := len(text) - 1; i >= 0 && i >= len(text)-3; i-- {
+			if utf8.RuneStart(text[i]) && !utf8.FullRune([]byte(text[i:])) {
+				cut = i
+				break
+			}
+		}
+		if cut == len(text) {
+			// No incomplete tail: replace the invalid bytes instead of stalling.
+			text = strings.ToValidUTF8(text, "\uFFFD")
+		} else {
+			m.pending = append([]byte(text[cut:]), m.pending...)
+			text = text[:cut]
+			if !utf8.ValidString(text) {
+				text = strings.ToValidUTF8(text, "\uFFFD")
+			}
+		}
+	}
+
 	for _, r := range text {
 		m.handleRune(r)
 	}
+}
+
+// trailingEscapePrefix returns an unterminated escape sequence at the end of s,
+// so it can be re-examined once more bytes arrive. Complete sequences have
+// already been removed by ansiRE, so anything left starting with ESC is
+// incomplete by definition.
+func trailingEscapePrefix(s string) string {
+	idx := strings.LastIndexByte(s, 0x1b)
+	if idx < 0 {
+		return ""
+	}
+	tail := s[idx:]
+	if len(tail) > 16 {
+		return ""
+	}
+	if len(tail) == 1 {
+		return tail
+	}
+	switch tail[1] {
+	case '[', ']', 'O', 'P':
+	default:
+		return ""
+	}
+	for i := 2; i < len(tail); i++ {
+		if c := tail[i]; c < 0x20 || c > 0x7e {
+			return ""
+		}
+	}
+	return tail
 }
 
 func (m *tuiModel) handleRune(r rune) {
@@ -465,7 +525,12 @@ func (m *tuiModel) handleRune(r rune) {
 		if r >= 0x20 && r != 0x7f {
 			m.current += string(r)
 			if len(m.current) > 8192 {
-				m.current = m.current[len(m.current)-8192:]
+				// Cut on a rune boundary so the line stays valid UTF-8.
+				cut := len(m.current) - 8192
+				for cut < len(m.current) && !utf8.RuneStart(m.current[cut]) {
+					cut++
+				}
+				m.current = "…" + m.current[cut:]
 			}
 		}
 	}
@@ -501,8 +566,8 @@ func (m *tuiModel) logHeight() int {
 		h = 24
 	}
 	h -= 3 // status + toolbar + input
-	if h < 1 {
-		h = 1
+	if h < 0 {
+		h = 0
 	}
 	return h
 }

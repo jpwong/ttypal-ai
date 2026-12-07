@@ -43,13 +43,32 @@ type Runtime struct {
 	send     link.Sender
 	sendMu   sync.Mutex
 	nextSend uint64
+	// liveHigh is the highest sequence number actually transmitted as live
+	// DATA in this relay session (0 when nothing was streamed yet). Replay
+	// uses it to avoid re-sending a window that live streaming already covered.
+	liveHigh uint64
 
 	streaming atomic.Bool
 	serialOK  atomic.Bool
 	shareRO   atomic.Bool
 
+	// txInFlight bounds concurrent serial writes so a wedged driver cannot
+	// accumulate goroutines.
+	txInFlight atomic.Int64
+
+	maxDataBytes   int
+	maxReplayBytes int
+	txTimeout      time.Duration
+
 	wake chan struct{}
 }
+
+// maxTxInFlight caps how many serial writes may be outstanding at once.
+const maxTxInFlight = 8
+
+// defaultTxTimeout bounds one serial write. The serial library has no write
+// timeout, so the write runs on its own goroutine and the caller gives up.
+const defaultTxTimeout = 5 * time.Second
 
 // New builds a runtime. logger may be nil; bootID is generated when empty.
 func New(cfg config.Config, ring *ringbuf.Ring, dev Device, dial link.Dialer, bootID, version string, logger *slog.Logger) *Runtime {
@@ -72,16 +91,30 @@ func New(cfg config.Config, ring *ringbuf.Ring, dev Device, dial link.Dialer, bo
 		MinBackoff:        time.Duration(cfg.Reconnect.MinDelayMS) * time.Millisecond,
 		MaxBackoff:        time.Duration(cfg.Reconnect.MaxDelayMS) * time.Millisecond,
 	}
+	maxData := cfg.Buffer.MaxDataBytes
+	if maxData <= 0 {
+		maxData = 16 << 10
+	}
+	if maxData > protocol.MaxPayload-8 {
+		maxData = protocol.MaxPayload - 8
+	}
+	maxReplay := cfg.Buffer.MaxReplayBytes
+	if maxReplay <= 0 {
+		maxReplay = 4 << 20
+	}
 	return &Runtime{
-		cfg:     cfg,
-		ring:    ring,
-		dev:     dev,
-		bootID:  bootID,
-		version: version,
-		log:     logger,
-		client:  link.NewClient(dial, linkCfg, logger),
-		updates: updates,
-		wake:    make(chan struct{}, 1),
+		cfg:            cfg,
+		ring:           ring,
+		dev:            dev,
+		bootID:         bootID,
+		version:        version,
+		log:            logger,
+		client:         link.NewClient(dial, linkCfg, logger),
+		updates:        updates,
+		wake:           make(chan struct{}, 1),
+		maxDataBytes:   maxData,
+		maxReplayBytes: maxReplay,
+		txTimeout:      defaultTxTimeout,
 	}
 }
 
@@ -176,6 +209,7 @@ func (r *Runtime) OnHelloAck(_ protocol.Frame, sender link.Sender) error {
 	r.streaming.Store(false)
 	r.sendMu.Lock()
 	r.nextSend = r.ring.Stats().NextSeq
+	r.liveHigh = 0
 	r.sendMu.Unlock()
 
 	r.log.Info("relay handshake complete", "device_id", r.cfg.Relay.DeviceID)
@@ -194,6 +228,11 @@ func (r *Runtime) OnDisconnect(err error) {
 }
 
 // OnFrame handles relay control frames (section 6.4).
+//
+// Recoverable problems (a malformed control frame, a replay window that keeps
+// moving, a serial write failure) are reported to the relay as ERROR frames and
+// must NOT end the relay session: tearing the link down also drops every
+// attached client.
 func (r *Runtime) OnFrame(f protocol.Frame, sender link.Sender) error {
 	switch f.Type {
 	case protocol.ReplayReq:
@@ -203,7 +242,8 @@ func (r *Runtime) OnFrame(f protocol.Frame, sender link.Sender) error {
 			MaxBytes int    `json:"max_bytes"`
 		}
 		if err := f.DecodeJSON(&req); err != nil {
-			return err
+			r.log.Warn("ignoring malformed REPLAY_REQ", "err", err)
+			return r.sendError(sender, "bad_frame", "malformed REPLAY_REQ")
 		}
 		return r.replay(sender, req.FromSeq, req.LastN, req.MaxBytes)
 
@@ -235,8 +275,11 @@ func (r *Runtime) OnFrame(f protocol.Frame, sender link.Sender) error {
 
 // OnSerialStatus forwards STATUS and tracks serial health.
 func (r *Runtime) OnSerialStatus(st pump.Status) {
+	r.sendStatus(r.sender(), st)
+}
+
+func (r *Runtime) sendStatus(sender link.Sender, st pump.Status) {
 	r.serialOK.Store(st.SerialOK)
-	sender := r.sender()
 	if sender == nil {
 		return
 	}
@@ -249,34 +292,83 @@ func (r *Runtime) OnSerialStatus(st pump.Status) {
 	}
 }
 
-func (r *Runtime) replay(sender link.Sender, fromSeq, lastN uint64, maxBytes int) error {
-	if maxBytes <= 0 || maxBytes > r.cfg.Buffer.MaxReplayBytes {
-		maxBytes = r.cfg.Buffer.MaxReplayBytes
+// sendError reports a bridge-side failure to the relay, which forwards it to the
+// attached client.
+func (r *Runtime) sendError(sender link.Sender, code, message string) error {
+	if sender == nil {
+		return nil
 	}
-	plan := r.ring.PlanReplay(fromSeq, lastN, maxBytes)
+	f, err := protocol.NewJSONFrame(protocol.Error, map[string]any{"code": code, "message": message})
+	if err != nil {
+		return err
+	}
+	return sender.Send(f)
+}
+
+// replay answers a REPLAY_REQ. Planning and snapshotting both happen under the
+// send lock: the ring keeps advancing while a slow send holds it, so a plan
+// taken before the lock can fall out of the buffer and must not be treated as a
+// fatal error.
+func (r *Runtime) replay(sender link.Sender, fromSeq, lastN uint64, maxBytes int) error {
+	if maxBytes <= 0 || maxBytes > r.maxReplayBytes {
+		maxBytes = r.maxReplayBytes
+	}
 
 	r.sendMu.Lock()
 	defer r.sendMu.Unlock()
 
-	if plan.Gap {
-		lost := uint64(0)
-		if fromSeq < plan.From {
-			lost = plan.From - fromSeq
+	for attempt := 0; attempt < 4; attempt++ {
+		plan := r.ring.PlanReplay(fromSeq, lastN, maxBytes)
+
+		// Live streaming may already have covered part of this window while we
+		// waited for the lock; re-sending it would duplicate bytes.
+		gapLost := uint64(0)
+		if plan.Gap && fromSeq < plan.From {
+			gapLost = plan.From - fromSeq
 		}
-		if err := r.sendGapLocked(sender, lost); err != nil {
+		if r.liveHigh > plan.From {
+			if r.liveHigh >= plan.To {
+				r.log.Debug("replay window already streamed live", "from", plan.From, "to", plan.To)
+				return nil
+			}
+			gapLost += r.liveHigh - plan.From
+			plan.From = r.liveHigh
+		}
+
+		data, err := r.ring.Snapshot(plan.From, plan.To)
+		if err != nil {
+			// The ring advanced again; re-plan instead of dropping the session.
+			continue
+		}
+		if plan.Gap || gapLost > 0 {
+			if err := r.sendGapLocked(sender, gapLost); err != nil {
+				return err
+			}
+		}
+		if err := r.sendDataLocked(sender, plan.From, data, true); err != nil {
 			return err
 		}
+		if plan.To > r.nextSend {
+			r.nextSend = plan.To
+		}
+		r.log.Info("replayed history", "from", plan.From, "to", plan.To, "gap", plan.Gap)
+		return nil
 	}
 
-	data, err := r.ring.Snapshot(plan.From, plan.To)
-	if err != nil {
-		return fmt.Errorf("bridge: replay snapshot: %w", err)
+	// The window kept moving: skip the history, tell the client honestly and
+	// let live streaming continue from the current position.
+	st := r.ring.Stats()
+	lost := uint64(0)
+	if st.NextSeq > fromSeq {
+		lost = st.NextSeq - fromSeq
 	}
-	if err := r.sendDataLocked(sender, plan.From, data, true); err != nil {
+	r.log.Warn("replay window kept moving; skipping history", "from_seq", fromSeq, "newest", st.NextSeq)
+	if err := r.sendGapLocked(sender, lost); err != nil {
 		return err
 	}
-	r.nextSend = plan.To
-	r.log.Info("replayed history", "from", plan.From, "to", plan.To, "gap", plan.Gap)
+	if st.NextSeq > r.nextSend {
+		r.nextSend = st.NextSeq
+	}
 	return nil
 }
 
@@ -293,6 +385,10 @@ func (r *Runtime) flushLive() error {
 	defer r.sendMu.Unlock()
 
 	for i := 0; i < 64; i++ {
+		if !r.streaming.Load() {
+			// STREAM_STOP arrived while this flush was in progress.
+			return nil
+		}
 		st := r.ring.Stats()
 		if r.nextSend >= st.NextSeq {
 			return nil
@@ -304,19 +400,26 @@ func (r *Runtime) flushLive() error {
 			}
 			from = st.OldestSeq
 		}
-		to := from + uint64(r.cfg.Buffer.MaxDataBytes)
+		to := from + uint64(r.maxDataBytes)
 		if to > st.NextSeq {
 			to = st.NextSeq
 		}
 		data, err := r.ring.Snapshot(from, to)
 		if err != nil {
 			// The ring advanced under us; retry on the next wake-up.
-			return nil
+			break
 		}
 		if err := r.sendDataLocked(sender, from, data, false); err != nil {
 			return err
 		}
 		r.nextSend = to
+		r.liveHigh = to
+	}
+
+	// A backlog larger than one pass (or a snapshot race) needs another
+	// wake-up: nothing else will produce one when the port goes quiet.
+	if st := r.ring.Stats(); r.streaming.Load() && r.nextSend < st.NextSeq {
+		r.kick()
 	}
 	return nil
 }
@@ -325,10 +428,7 @@ func (r *Runtime) sendDataLocked(sender link.Sender, seq uint64, data []byte, re
 	if len(data) == 0 {
 		return nil
 	}
-	chunk := r.cfg.Buffer.MaxDataBytes
-	if chunk <= 0 {
-		chunk = 16 << 10
-	}
+	chunk := r.maxDataBytes
 	var flags uint8
 	if replay {
 		flags = protocol.FlagReplay
@@ -364,29 +464,57 @@ func (r *Runtime) sendGapLocked(sender link.Sender, lost uint64) error {
 	return sender.Send(f)
 }
 
+// writeTX pushes client bytes to the serial port.
+//
+// The write runs on its own goroutine with a timeout: the serial library has no
+// write timeout, and blocking here would stall the relay read loop (and with it
+// heartbeats and control frames). The caller is always answered, either with a
+// TX_ACK or with an ERROR the relay forwards to the client.
 func (r *Runtime) writeTX(sender link.Sender, data []byte) error {
 	if r.shareRO.Load() {
-		f, err := protocol.NewJSONFrame(protocol.Error, map[string]any{
-			"code":    "read_only",
-			"message": "local share is read-only",
-		})
+		return r.sendError(sender, "read_only", "local share is read-only")
+	}
+	if r.dev == nil {
+		return r.sendError(sender, "internal", "bridge has no serial device")
+	}
+	if r.txInFlight.Add(1) > maxTxInFlight {
+		r.txInFlight.Add(-1)
+		return r.sendError(sender, "limit", "too many serial writes in flight")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		defer r.txInFlight.Add(-1)
+		done <- r.dev.Write(data)
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			r.sendStatus(sender, pump.Status{
+				SerialOK: false,
+				Port:     r.dev.PortName(),
+				Error:    err.Error(),
+				At:       time.Now().UnixMilli(),
+			})
+			return r.sendError(sender, "write_failed", "serial write failed: "+err.Error())
+		}
+		ack, err := protocol.NewJSONFrame(protocol.TxAck, map[string]any{"bytes": len(data)})
 		if err != nil {
 			return err
 		}
-		return sender.Send(f)
+		return sender.Send(ack)
+
+	case <-time.After(r.txTimeout):
+		r.log.Warn("serial write timed out", "bytes", len(data))
+		r.sendStatus(sender, pump.Status{
+			SerialOK: false,
+			Port:     r.dev.PortName(),
+			Error:    "write timeout",
+			At:       time.Now().UnixMilli(),
+		})
+		return r.sendError(sender, "write_timeout", "serial write timed out")
 	}
-	if r.dev == nil {
-		return fmt.Errorf("bridge: no serial device")
-	}
-	if err := r.dev.Write(data); err != nil {
-		r.OnSerialStatus(pump.Status{SerialOK: false, Port: r.dev.PortName(), Error: err.Error(), At: time.Now().UnixMilli()})
-		return nil
-	}
-	ack, err := protocol.NewJSONFrame(protocol.TxAck, map[string]any{"bytes": len(data)})
-	if err != nil {
-		return err
-	}
-	return sender.Send(ack)
 }
 
 // SetShareReadOnly rejects remote TX while keeping sharing enabled.

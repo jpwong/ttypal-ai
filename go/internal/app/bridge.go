@@ -84,7 +84,10 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *diagnose {
-		printDiagnose(stdout, cfg, cfgErr)
+		printDiagnose(stdout, cfg, cfgErr, *configPath)
+		if cfgErr != nil {
+			return 1
+		}
 		return 0
 	}
 	if cfgErr != nil {
@@ -93,6 +96,12 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 	}
 
 	logger := newLogger(cfg.Log.Level, stderr)
+	for _, w := range cfg.Warnings {
+		logger.Warn("config warning", "detail", w)
+	}
+	if cfg.Relay.Insecure {
+		logger.Warn("relay TLS verification is disabled (insecure); do not use this in production")
+	}
 	if restore, err := platform.SetTimerResolution(1); err != nil {
 		logger.Warn("could not raise timer resolution", "err", err)
 	} else {
@@ -161,22 +170,39 @@ func newLogger(level string, w io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: lvl}))
 }
 
-func printDiagnose(w io.Writer, cfg config.Config, cfgErr error) {
+func printDiagnose(w io.Writer, cfg config.Config, cfgErr error, configPath string) {
 	fmt.Fprintf(w, "ttypal bridge %s\n", version.Version)
 	fmt.Fprintf(w, "protocol: %d (max frame %d bytes)\n", protocol.Version, protocol.MaxFrameSize())
 	fmt.Fprintf(w, "os/arch: %s/%s\n", runtime.GOOS, runtime.GOARCH)
-	fmt.Fprintf(w, "config: %s\n", config.DefaultPath())
+
+	// Report the path that was actually used, not the default lookup result.
+	effective := configPath
+	if effective == "" {
+		effective = config.DefaultPath()
+	}
+	state := "missing"
+	if _, err := os.Stat(effective); err == nil {
+		state = "found"
+	}
+	fmt.Fprintf(w, "config: %s (%s)\n", effective, state)
 	if cfgErr != nil {
 		fmt.Fprintf(w, "config error: %v\n", cfgErr)
 	}
-	fmt.Fprintf(w, "relay: %s (device=%s ca=%s server_name=%s insecure=%v)\n",
-		cfg.Relay.URL, cfg.Relay.DeviceID, cfg.Relay.CAFile, cfg.Relay.ServerName, cfg.Relay.Insecure)
+	tokenState := "unset"
+	if strings.TrimSpace(cfg.Relay.Token) != "" {
+		tokenState = "set"
+	}
+	fmt.Fprintf(w, "relay: %s (device=%s ca=%s server_name=%s insecure=%v token=%s)\n",
+		cfg.Relay.URL, cfg.Relay.DeviceID, cfg.Relay.CAFile, cfg.Relay.ServerName, cfg.Relay.Insecure, tokenState)
 	fmt.Fprintf(w, "serial: port=%s baud=%d %d%s%d flow=%s dtr=%v rts=%v\n",
 		cfg.Serial.Port, cfg.Serial.Baud, cfg.Serial.DataBits,
 		strings.ToUpper(cfg.Serial.Parity), cfg.Serial.StopBits, cfg.Serial.Flow,
 		cfg.Serial.DTR, cfg.Serial.RTS)
 	fmt.Fprintf(w, "buffer: history=%d bytes max_data=%d max_replay=%d\n",
 		cfg.Buffer.HistoryBytes, cfg.Buffer.MaxDataBytes, cfg.Buffer.MaxReplayBytes)
+	for _, warn := range cfg.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warn)
+	}
 
 	infos, err := serial.List()
 	if err != nil {

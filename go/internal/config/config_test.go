@@ -125,3 +125,70 @@ func TestExpandWindowsStyleEnv(t *testing.T) {
 		t.Fatalf("expandPath = %q", got)
 	}
 }
+
+func TestValidationRejectsSilentMisconfiguration(t *testing.T) {
+	cases := []struct {
+		name string
+		mod  func(*Config)
+		want string
+	}{
+		{"url without port", func(c *Config) { c.Relay.URL = "tls://relay.example" }, "port"},
+		{"typo parity", func(c *Config) { c.Serial.Parity = "evn" }, "parity"},
+		{"bad stop bits", func(c *Config) { c.Serial.StopBits = 3 }, "stop_bits"},
+		{"zero history", func(c *Config) { c.Buffer.HistoryBytes = 0 }, "history_bytes"},
+		{"huge history", func(c *Config) { c.Buffer.HistoryBytes = 8 << 30 }, "history_bytes"},
+		{"timeout below interval", func(c *Config) { c.Reconnect.HeartbeatTimeoutS = 5 }, "heartbeat_timeout_s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default()
+			cfg.Relay = Relay{URL: "tls://relay.example:7443", Token: "t", DeviceID: "d"}
+			tc.mod(&cfg)
+			err := cfg.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnknownKeysAndReservedValuesWarn(t *testing.T) {
+	body := minimalTOML + `
+[buffer]
+history_byte = 4096
+send_queue_bytes = 262144
+`
+	cfg, err := Load(writeTemp(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(cfg.Warnings, "\n")
+	if !strings.Contains(joined, "history_byte") {
+		t.Fatalf("unknown key not reported: %v", cfg.Warnings)
+	}
+	if !strings.Contains(joined, "send_queue_bytes") {
+		t.Fatalf("reserved key not reported: %v", cfg.Warnings)
+	}
+}
+
+func TestCAFilePathIsExpanded(t *testing.T) {
+	t.Setenv("TTYPAL_TEST_CA", "/etc/ssl/corp.pem")
+	body := `
+[relay]
+url = "tls://relay.example:7443"
+token = "secret"
+device_id = "tester-01/sv15"
+ca_file = "%TTYPAL_TEST_CA%"
+
+[serial]
+port = "COM7"
+baud = 1500000
+`
+	cfg, err := Load(writeTemp(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Relay.CAFile != "/etc/ssl/corp.pem" {
+		t.Fatalf("ca_file = %q, want the expanded path", cfg.Relay.CAFile)
+	}
+}

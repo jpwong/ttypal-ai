@@ -9,12 +9,10 @@ package serial
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"go.bug.st/serial"
-	"go.bug.st/serial/enumerator"
 )
 
 // Sentinel errors for auto port selection.
@@ -60,26 +58,10 @@ func DefaultConfig() Config {
 	}
 }
 
-// List enumerates the serial ports known to the OS, sorted by name.
-func List() ([]Info, error) {
-	details, err := enumerator.GetDetailedPortsList()
-	if err != nil {
-		return nil, fmt.Errorf("serial: enumerate ports: %w", err)
-	}
-	infos := make([]Info, 0, len(details))
-	for _, d := range details {
-		infos = append(infos, Info{
-			Name:         d.Name,
-			IsUSB:        d.IsUSB,
-			VID:          d.VID,
-			PID:          d.PID,
-			SerialNumber: d.SerialNumber,
-			Product:      d.Product,
-		})
-	}
-	sort.Slice(infos, func(i, j int) bool { return infos[i].Name < infos[j].Name })
-	return infos, nil
-}
+// List enumerates the serial ports known to the OS, sorted by name. The
+// implementation is platform specific: see list_enumerator.go (Linux/Windows,
+// with USB metadata) and list_darwin.go (device names only).
+func List() ([]Info, error) { return listPorts() }
 
 // Select resolves the configured port name. An explicit name (anything other
 // than "" or "auto") is returned unchanged. "auto" requires exactly one
@@ -143,14 +125,24 @@ func OpenNamed(cfg Config) (serial.Port, string, error) {
 	if cfg.Flow != "" && !strings.EqualFold(cfg.Flow, "none") {
 		return nil, "", fmt.Errorf("serial: flow control %q is not supported (MVP is none)", cfg.Flow)
 	}
-	infos, err := List()
-	if err != nil {
+	if err := ValidateFraming(cfg); err != nil {
 		return nil, "", err
 	}
-	name, err := Select(infos, cfg)
-	if err != nil {
-		return nil, "", err
+
+	// An explicitly configured port must not depend on enumeration: a transient
+	// SetupAPI/registry failure must not stop us from opening a known-good port.
+	requested := strings.TrimSpace(cfg.Port)
+	name := requested
+	if requested == "" || strings.EqualFold(requested, "auto") {
+		infos, err := List()
+		if err != nil {
+			return nil, "", err
+		}
+		if name, err = Select(infos, cfg); err != nil {
+			return nil, "", err
+		}
 	}
+
 	mode := &serial.Mode{
 		BaudRate:          cfg.Baud,
 		DataBits:          cfg.DataBits,
@@ -172,6 +164,22 @@ func OpenNamed(cfg Config) (serial.Port, string, error) {
 		return nil, name, fmt.Errorf("serial: reset input buffer on %s: %w", name, err)
 	}
 	return port, name, nil
+}
+
+// ValidateFraming rejects framing values that would otherwise be silently
+// coerced into a different (wrong) wire format.
+func ValidateFraming(cfg Config) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.Parity)) {
+	case "", "none", "even", "odd", "mark", "space":
+	default:
+		return fmt.Errorf("serial: unknown parity %q (want none, even, odd, mark or space)", cfg.Parity)
+	}
+	switch cfg.StopBits {
+	case 0, 1, 2:
+	default:
+		return fmt.Errorf("serial: stop_bits must be 1 or 2, got %d", cfg.StopBits)
+	}
+	return nil
 }
 
 func parity(s string) serial.Parity {

@@ -26,7 +26,7 @@ rts = false
 
 [buffer]
 history_bytes = 8388608
-send_queue_bytes = 262144
+# send_queue_bytes is reserved and ignored: the bridge streams from the ring.
 max_data_bytes = 16384
 max_replay_bytes = 4194304
 

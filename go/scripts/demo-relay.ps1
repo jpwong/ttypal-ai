@@ -68,9 +68,10 @@ Write-Host "clients   : alice (rw), bob (ro)"
 Write-Host ""
 Write-Host "start the client with:"
 Write-Host "  ttypal --port COM5 --baud 1500000 --raw ``"
-Write-Host "    --bridge-relay tls://127.0.0.1:$Port ``"
+Write-Host "    --bridge --bridge-relay tls://127.0.0.1:$Port ``"
 Write-Host "    --bridge-device tester-01/sv15 --bridge-token dev --bridge-insecure"
 Write-Host ""
+Write-Host "(or start without --bridge and run: ttypal ctl -S COM5 bridge on)"
 
 if ($Background) {
     $out = Join-Path $dir "relay.out"

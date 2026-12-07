@@ -50,8 +50,12 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if *token == "" {
+		// Keep the token out of the process table and shell history.
+		*token = os.Getenv("TTYPAL_REMOTE_TOKEN")
+	}
 	if *relayURL == "" || *device == "" || *token == "" {
-		fmt.Fprintln(stderr, "ttypal attach: --relay, --device and --token are required")
+		fmt.Fprintln(stderr, "ttypal attach: --relay, --device and --token (or $TTYPAL_REMOTE_TOKEN) are required")
 		return 2
 	}
 	if *mode != "rw" && *mode != "ro" {
@@ -88,7 +92,7 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	logWriter := io.Writer(stderr)
 	if useTUI {
 		debugPath := strings.TrimSuffix(logPath, ".log") + ".debug.log"
-		if f, derr := os.OpenFile(debugPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); derr == nil {
+		if f, derr := os.OpenFile(debugPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); derr == nil {
 			defer f.Close()
 			logWriter = f
 		} else {
@@ -135,7 +139,11 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	}()
 	go sess.Run(ctx)
 
-	pub := newPublisher(ctx, nil, serial.DefaultConfig(), ring, sess, nil, bootID, version.Version, logger, false)
+	pub := newPublisher(ctx, nil, serial.DefaultConfig(), ring, sess, nil, bootID, version.Version, logger, *mode == "ro")
+	// A remote attachment must not be re-published as a bridge device: that
+	// would turn a read-only attachment into a writable one and add a second
+	// writer to the board.
+	pub.Disable()
 	defer pub.Close()
 
 	if !*noAPI {
@@ -155,7 +163,9 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 
 	logger.Info("remote session started", "device_id", *device, "relay", *relayURL, "mode", *mode, "log", logPath)
 
-	sub := sess.Subscribe(0)
+	// Subscribe from the start of the ring: the remote replay may already have
+	// landed before the API finished starting, and Subscribe(0) would skip it.
+	sub := sess.SubscribeFrom(0)
 	defer sess.Unsubscribe(sub)
 
 	if useTUI {
@@ -190,18 +200,24 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	// A fatal attach error cancels the context and closes the session, so both
+	// channels become ready: every exit path has to report it.
+	fatalExit := func() int {
+		select {
+		case err := <-fatalCh:
+			fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
+			return 1
+		default:
+			return 0
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
-			select {
-			case err := <-fatalCh:
-				fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
-				return 1
-			default:
-			}
-			return 0
+			return fatalExit()
 		case <-sub.Done():
-			return 0
+			return fatalExit()
 		case ev := <-sub.C:
 			if ev.Gap > 0 {
 				fmt.Fprintf(stdout, "\r\n[ttypal] gap: lost %d bytes\r\n", ev.Gap)

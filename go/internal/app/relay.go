@@ -92,6 +92,27 @@ func RunRelay(args []string, stdout, stderr io.Writer) int {
 	if runtime.GOOS != "linux" {
 		logger.Warn("relay is only supported on Linux", "os", runtime.GOOS)
 	}
+	for _, w := range cfg.Warnings {
+		logger.Warn("config warning", "detail", w)
+	}
+	if fi, err := os.Stat(cfg.Auth.TokensFile); err == nil && runtime.GOOS != "windows" {
+		if fi.Mode().Perm()&0o077 != 0 {
+			logger.Warn("tokens file is readable by group/other; it must be 0600",
+				"path", cfg.Auth.TokensFile, "mode", fi.Mode().Perm().String())
+		}
+	}
+	if cfg.Log.File != "" {
+		f, err := os.OpenFile(cfg.Log.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			logger.Error("open log file", "path", cfg.Log.File, "err", err)
+			return 1
+		}
+		defer f.Close()
+		logger = newLogger(cfg.Log.Level, io.MultiWriter(stderr, f))
+	}
+	if cfg.Log.Audit {
+		logger.Info("audit logging enabled")
+	}
 
 	cert, err := tls.LoadX509KeyPair(cfg.Listen.TLSCert, cfg.Listen.TLSKey)
 	if err != nil {
@@ -125,7 +146,11 @@ func printRelayDiagnose(w io.Writer, cfg relay.Config, tokens relay.Tokens) {
 	fmt.Fprintf(w, "os/arch: %s/%s\n", runtime.GOOS, runtime.GOARCH)
 	fmt.Fprintf(w, "listen: %s (tls cert=%s key=%s)\n", cfg.Addr(), cfg.Listen.TLSCert, cfg.Listen.TLSKey)
 	fmt.Fprintf(w, "tokens: %s (devices=%d clients=%d)\n", cfg.Auth.TokensFile, len(tokens.Devices), len(tokens.Clients))
-	fmt.Fprintf(w, "limits: heartbeat=%ds timeout=%ds lease=%ds queue=%d max_frame=%d max_replay=%d\n",
+	fmt.Fprintf(w, "limits: heartbeat=%ds timeout=%ds lease=%ds queue=%d max_frame=%d max_replay=%d max_connections=%d\n",
 		cfg.Limits.HeartbeatS, cfg.Limits.HeartbeatTimeoutS, cfg.Limits.LeaseTTLS,
-		cfg.Limits.ClientQueueBytes, cfg.Limits.MaxFrame, cfg.Limits.MaxReplayBytes)
+		cfg.Limits.ClientQueueBytes, cfg.Limits.MaxFrame, cfg.Limits.MaxReplayBytes, cfg.Limits.MaxConnections)
+	fmt.Fprintf(w, "log: level=%s file=%q audit=%v\n", cfg.Log.Level, cfg.Log.File, cfg.Log.Audit)
+	for _, warn := range cfg.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warn)
+	}
 }

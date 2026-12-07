@@ -1,6 +1,6 @@
-// Command ttypal-launcher opens a local configuration page and starts ttypal
-// sessions in new terminal windows. Build with -H=windowsgui on Windows so it
-// behaves like a normal desktop application (no console window).
+// Command ttypal-launcher opens the local settings form and then switches the
+// same terminal window to the client TUI. It needs a real terminal, so build it
+// as a console application (do not use -H=windowsgui).
 package main
 
 import (

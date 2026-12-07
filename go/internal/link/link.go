@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -75,6 +74,10 @@ func DefaultConfig() Config {
 		MaxBackoff:        30 * time.Second,
 	}
 }
+
+// writeTimeout bounds a single frame write so a black-holed relay cannot pin
+// the sender.
+const writeTimeout = 10 * time.Second
 
 func (c Config) withDefaults() Config {
 	d := DefaultConfig()
@@ -187,23 +190,27 @@ func (c *Client) session(ctx context.Context, conn net.Conn, h Handler) error {
 }
 
 func (c *Client) runSession(ctx context.Context, conn net.Conn, w *writer, h Handler) error {
-	var lastRecv atomic.Int64
-	lastRecv.Store(time.Now().UnixNano())
+	// Liveness is measured on the monotonic clock: a wall-clock step on the
+	// tester PC must not look like a heartbeat timeout (design section 12).
+	base := time.Now()
+	var lastRecv atomic.Int64 // nanoseconds since base
 
 	readErr := make(chan error, 1)
-	go func() { readErr <- c.readLoop(conn, w, h, &lastRecv) }()
+	go func() { readErr <- c.readLoop(conn, w, h, base, &lastRecv) }()
 
 	ticker := time.NewTicker(c.cfg.HeartbeatInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			// Best-effort BYE so the relay can release the device immediately.
+			_ = w.Send(protocol.Frame{Type: protocol.Bye, Payload: []byte(`{"reason":"shutdown"}`)})
 			_ = conn.Close()
 			return ctx.Err()
 		case err := <-readErr:
 			return err
 		case <-ticker.C:
-			if time.Since(time.Unix(0, lastRecv.Load())) > c.cfg.HeartbeatTimeout {
+			if time.Since(base)-time.Duration(lastRecv.Load()) > c.cfg.HeartbeatTimeout {
 				return ErrHeartbeatFail
 			}
 			hb, err := h.Heartbeat()
@@ -221,21 +228,19 @@ func (c *Client) runSession(ctx context.Context, conn net.Conn, w *writer, h Han
 	}
 }
 
-func (c *Client) readLoop(conn net.Conn, w *writer, h Handler, lastRecv *atomic.Int64) error {
+func (c *Client) readLoop(conn net.Conn, w *writer, h Handler, base time.Time, lastRecv *atomic.Int64) error {
 	for {
 		f, err := protocol.ReadFrame(conn)
 		if err != nil {
 			return err
 		}
-		lastRecv.Store(time.Now().UnixNano())
+		lastRecv.Store(int64(time.Since(base)))
 
 		switch f.Type {
 		case protocol.Heartbeat:
-			ack, err := protocol.NewJSONFrame(protocol.HeartbeatAck, json.RawMessage(f.Payload))
-			if err != nil {
-				return err
-			}
-			if err := w.Send(ack); err != nil {
+			// Echo verbatim: re-encoding would fail on a malformed payload and
+			// must never tear the session down.
+			if err := w.Send(protocol.Frame{Type: protocol.HeartbeatAck, Payload: f.Payload}); err != nil {
 				return err
 			}
 		case protocol.HeartbeatAck:
@@ -253,10 +258,15 @@ type writer struct {
 	conn net.Conn
 }
 
+// Send writes one frame with a bounded deadline: a relay that stops reading
+// must not pin the bridge (or defeat Ctrl-C and the heartbeat watchdog).
 func (w *writer) Send(f protocol.Frame) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return protocol.WriteFrame(w.conn, f)
+	_ = w.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	err := protocol.WriteFrame(w.conn, f)
+	_ = w.conn.SetWriteDeadline(time.Time{})
+	return err
 }
 
 // classify maps HELLO_ERR/ERROR codes to sentinel errors.
@@ -323,6 +333,9 @@ func NewTLSDialer(cfg TLSConfig) (Dialer, error) {
 	}
 	if u.Scheme != "tls" && u.Scheme != "tls+tcp" {
 		return nil, fmt.Errorf("link: relay url must use tls://, got %q", u.Scheme)
+	}
+	if u.Hostname() == "" || u.Port() == "" {
+		return nil, fmt.Errorf("link: relay url must be tls://host:port, got %q", cfg.URL)
 	}
 	host := u.Host
 	serverName := cfg.ServerName

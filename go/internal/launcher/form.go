@@ -50,16 +50,25 @@ type Form struct {
 
 // NewForm loads saved settings and detected serial ports.
 func NewForm() *Form {
-	s := LoadSettings()
+	s, loadErr := LoadSettings()
 	ports, _ := serial.List()
 	options := []string{"auto"}
 	for _, p := range ports {
 		options = append(options, p.Name)
 	}
-	if len(ports) > 0 && (s.Port == "" || s.Port == "auto" || !hasOption(options, s.Port)) {
-		s.Port = ports[0].Name
+	// Only replace the saved port when it is gone; a deliberate "auto" must be
+	// honoured, otherwise a renumbered COM can silently bind another board.
+	if s.Port == "" || (!hasOption(options, s.Port) && s.Port != "auto") {
+		if len(ports) > 0 {
+			s.Port = ports[0].Name
+		} else {
+			s.Port = "auto"
+		}
 	}
 	f := &Form{settings: s, ports: ports}
+	if loadErr != nil {
+		f.err = loadErr.Error()
+	}
 	f.fields = []*field{
 		{key: "port", label: "串口", kind: kindSelect, options: options, value: s.Port},
 		{key: "baud", label: "波特率", kind: kindText, value: strconv.Itoa(s.Baud)},
@@ -68,6 +77,7 @@ func NewForm() *Form {
 		{key: "relay", label: "Relay", kind: kindText, value: s.Relay},
 		{key: "device", label: "设备 ID", kind: kindText, value: s.Device},
 		{key: "token", label: "设备 token", kind: kindText, value: s.Token},
+		{key: "ca", label: "CA 文件", kind: kindText, value: s.CAFile},
 		{key: "share", label: "分享模式", kind: kindSelect, options: []string{"rw", "ro"}, value: s.Share},
 		{key: "insecure", label: "跳过证书校验", kind: kindBool, boolVal: s.Insecure},
 		{key: "start", label: "启动 TUI", kind: kindButton, action: "start"},
@@ -89,7 +99,7 @@ func (f *Form) Size() (int, int) { return f.width, f.height }
 func (f *Form) refresh() {
 	for _, fl := range f.fields {
 		switch fl.key {
-		case "relay", "device", "token", "share", "insecure":
+		case "relay", "device", "token", "ca", "share", "insecure":
 			fl.visible = f.boolValue("bridge")
 		default:
 			fl.visible = true
@@ -216,8 +226,10 @@ func (f *Form) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case kindText:
 		switch k.String() {
 		case "backspace":
-			if len(fl.value) > 0 {
-				fl.value = fl.value[:len(fl.value)-1]
+			// Remove one rune, not one byte: slicing bytes would split a
+			// multi-byte character and corrupt the saved JSON.
+			if r := []rune(fl.value); len(r) > 0 {
+				fl.value = string(r[:len(r)-1])
 			}
 			return f, nil
 		case "ctrl+u":
@@ -227,10 +239,13 @@ func (f *Form) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			f.moveFocus(1)
 			return f, nil
 		}
-		if k.Type == tea.KeyRunes && !k.Alt {
-			for _, r := range k.Runes {
-				if r >= 0x20 {
-					fl.value += string(r)
+		// bubbletea reports a typed space as KeySpace, not KeyRunes.
+		if k.Type == tea.KeyRunes || k.Type == tea.KeySpace {
+			if !k.Alt {
+				for _, r := range k.Runes {
+					if r >= 0x20 {
+						fl.value += string(r)
+					}
 				}
 			}
 		}
@@ -249,7 +264,10 @@ func (f *Form) cycle(fl *field, delta int) {
 			break
 		}
 	}
-	idx = (idx + delta) % len(fl.options)
+	// Go's % keeps the sign of the dividend, so -1 % n is -1: normalise or the
+	// index panics on the first option.
+	n := len(fl.options)
+	idx = ((idx+delta)%n + n) % n
 	fl.value = fl.options[idx]
 	if fl.key == "port" {
 		f.err = ""
@@ -261,20 +279,34 @@ func (f *Form) activate(fl *field) (tea.Model, tea.Cmd) {
 	case "quit":
 		return f, tea.Quit
 	case "start":
-		st := f.currentSettings()
+		st, err := f.currentSettings()
+		if err != nil {
+			f.err = err.Error()
+			return f, nil
+		}
 		if err := st.Validate(); err != nil {
 			f.err = err.Error()
 			return f, nil
 		}
 		f.err = ""
-		_ = SaveSettings(st)
+		if err := SaveSettings(st); err != nil {
+			// Silently losing the settings is worse than a visible warning.
+			f.err = "保存设置失败: " + err.Error()
+		}
 		return f, func() tea.Msg { return StartMsg{Settings: st} }
 	}
 	return f, nil
 }
 
-func (f *Form) currentSettings() Settings {
-	baud, _ := strconv.Atoi(f.value("baud"))
+func (f *Form) currentSettings() (Settings, error) {
+	raw := strings.TrimSpace(f.value("baud"))
+	baud, err := strconv.Atoi(raw)
+	if err != nil {
+		return Settings{}, fmt.Errorf("波特率 %q 不是数字", raw)
+	}
+	if baud <= 0 {
+		return Settings{}, fmt.Errorf("波特率必须大于 0")
+	}
 	st := Settings{
 		Port:          f.value("port"),
 		Baud:          baud,
@@ -285,16 +317,14 @@ func (f *Form) currentSettings() Settings {
 		Relay:         f.value("relay"),
 		Device:        f.value("device"),
 		Token:         f.value("token"),
+		CAFile:        f.value("ca"),
 		Insecure:      f.boolValue("insecure"),
 		Share:         f.value("share"),
-	}
-	if st.Baud <= 0 {
-		st.Baud = 1500000
 	}
 	if st.Port == "" {
 		st.Port = "auto"
 	}
-	return st
+	return st, nil
 }
 
 func (f *Form) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
@@ -302,8 +332,16 @@ func (f *Form) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return f, nil
 	}
 	f.layout()
+	// bubbletea drops lines from the top when the view is taller than the
+	// terminal, so the click row has to be shifted by the same amount.
+	offset := 0
+	if f.height > 0 {
+		if total := f.viewLines(); total > f.height {
+			offset = total - f.height
+		}
+	}
 	for i, fl := range f.visibleFields() {
-		if msg.Y != fl.y {
+		if msg.Y != fl.y-offset {
 			continue
 		}
 		f.focus = i
@@ -326,6 +364,11 @@ func (f *Form) layout() {
 		fl.y = y
 		y++
 	}
+}
+
+// viewLines is the number of lines View renders.
+func (f *Form) viewLines() int {
+	return 3 + len(f.visibleFields()) + 2
 }
 
 func (f *Form) View() string {
@@ -360,7 +403,7 @@ func (f *Form) View() string {
 func renderField(fl *field, ports []serial.Info, tokenFocused bool) string {
 	indent := ""
 	label := fl.label
-	if fl.key == "relay" || fl.key == "device" || fl.key == "token" || fl.key == "share" || fl.key == "insecure" {
+	if fl.key == "relay" || fl.key == "device" || fl.key == "token" || fl.key == "ca" || fl.key == "share" || fl.key == "insecure" {
 		indent = "  "
 		label = "  " + label
 	}
