@@ -167,10 +167,25 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 		"history_bytes", cfg.Buffer.HistoryBytes,
 	)
 
-	go func() { _ = dev.Run(ctx) }()
+	pumpErr := make(chan error, 1)
+	go func() {
+		err := dev.Run(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			// The pump exhausted its reopen attempts: stop the relay side and
+			// let the process exit instead of holding a dead serial port.
+			pumpErr <- err
+			stop()
+		}
+	}()
 	if err := rt.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("bridge stopped", "err", err)
 		return 1
+	}
+	select {
+	case err := <-pumpErr:
+		logger.Error("serial port unavailable", "err", err)
+		return 1
+	default:
 	}
 	return 0
 }

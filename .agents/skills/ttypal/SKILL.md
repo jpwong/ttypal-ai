@@ -157,6 +157,9 @@ session is not misreported as a board failure.
 
   The log directory is `~/.local/state/ttypal/logs` (Linux),
   `%LOCALAPPDATA%\ttypal\logs` (Windows), `~/Library/Logs/ttypal` (macOS).
+- **Port disappears while running**: the pump retries the reopen 5 times
+  (500 ms → 5 s backoff) and then exits with `ErrReopenExhausted`. Replug within
+  that window to resume the same session automatically; otherwise start it again.
 
 ## Sending commands
 

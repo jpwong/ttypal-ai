@@ -77,6 +77,8 @@ RX 历史环和回放区间计算。
 | `TestValidateFramingRejectsSilentCoercion` | 非法的数据位/校验/停止位报错 |
 | `TestPumpReadsAcrossReconnect` | 重新打开后继续读取 |
 | `TestPumpRetriesOpenErrors` | 打开失败按退避重试 |
+| `TestPumpGivesUpAfterMaxReopenAttempts` | 连续 5 次打开失败后返回 `ErrReopenExhausted` |
+| `TestPumpReopenAttemptsResetAfterSuccessfulOpen` | 成功打开后重置重试预算 |
 | `TestPumpReadTimeoutsDoNotReopen` | 空闲超时不触发重连 |
 | `TestWriteIsNeverRacedByClose` | 关闭与写入不竞态 |
 

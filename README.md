@@ -72,7 +72,9 @@ ttypal stop -S board
 
 `ttypal --port ...` is shorthand for `ttypal client --port ...`. A session name
 defaults to the sanitized port (`/dev/ttyUSB0` -> `_dev_ttyUSB0`); pass
-`--session` to choose one.
+`--session` to choose one. If the port disappears at runtime, the session
+retries the reopen 5 times (500 ms to 5 s backoff) and then exits with an error;
+replug within that window and it resumes automatically.
 
 `--headless` detaches the process from the terminal (`setsid` on POSIX) and
 returns as soon as the port is open, so the session keeps running after the

@@ -180,6 +180,70 @@ func TestPumpRetriesOpenErrors(t *testing.T) {
 	}
 }
 
+func TestPumpGivesUpAfterMaxReopenAttempts(t *testing.T) {
+	ring := ringbuf.New(64, "boot")
+	var opens int
+	opener := func() (Port, string, error) {
+		opens++
+		return nil, "", errors.New("no such port")
+	}
+
+	p := New(opener, ring, Config{
+		ReopenDelay:       time.Millisecond,
+		MaxReopenAttempts: 5,
+	}, nil, nil)
+
+	err := p.Run(context.Background())
+	if !errors.Is(err, ErrReopenExhausted) {
+		t.Fatalf("Run returned %v, want ErrReopenExhausted", err)
+	}
+	if opens != 5 {
+		t.Fatalf("opened %d times, want 5", opens)
+	}
+}
+
+func TestPumpReopenAttemptsResetAfterSuccessfulOpen(t *testing.T) {
+	ring := ringbuf.New(64, "boot")
+	port := newFakePort(3)
+	port.reads <- readResult{data: []byte("x")}
+	port.reads <- readResult{err: errors.New("device removed")}
+	port.reads <- readResult{err: errors.New("stop")}
+
+	var mu sync.Mutex
+	var opens int
+	opener := func() (Port, string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		opens++
+		// Fail a few times before each successful open; the budget resets once
+		// the port opens, so this must not exhaust five attempts.
+		if opens%3 != 0 {
+			return nil, "", errors.New("transient open failure")
+		}
+		return port, "COM7", nil
+	}
+
+	p := New(opener, ring, Config{
+		ReopenDelay:       time.Millisecond,
+		MaxReopenAttempts: 5,
+	}, nil, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.Run(ctx) }()
+
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return opens >= 6
+	})
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run returned %v, want context.Canceled", err)
+	}
+}
+
 func TestPumpReadTimeoutsDoNotReopen(t *testing.T) {
 	ring := ringbuf.New(64, "boot")
 	port := newFakePort(1)

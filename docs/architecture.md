@@ -141,7 +141,9 @@ The full protocol and failure model are in
 One process owns a port. There is no global lock file: the OS serial driver
 rejects a second open on the same device. A second `ttypal client` on the same
 port retries the open in the background, so check `ttypal status` / existing
-sessions before starting another one.
+sessions before starting another one. Reopen attempts are bounded: after 5
+consecutive failures (500 ms to 5 s backoff) the pump returns
+`ErrReopenExhausted` and the process exits instead of retrying forever.
 
 `ttypal client` opens the port before writing session metadata. If the open
 fails (busy, permissions, invalid configuration), no discovery file is written

@@ -52,7 +52,10 @@ sanitized port or device id:
 
 Choose a name explicitly with `--session`. One process owns a port; a second
 foreground client on the same port retries the open in the background, so check
-`ttypal ls` first. `--headless` fails fast instead of retrying.
+`ttypal ls` first. If the port disappears at runtime (for example a USB adapter
+is unplugged), the session retries with exponential backoff and exits after 5
+consecutive failed reopen attempts; replug within that window and it reopens
+automatically. `--headless` fails fast at startup instead of retrying.
 
 Session names are the discovery key, so they must be unique among live sessions.
 Starting another client or attach with a name that already answers is refused
@@ -130,8 +133,9 @@ session=board pid=4242 port=/dev/ttyUSB0 socket=... log=... daemon_log=...
 ```
 
 The process survives closing the terminal. The parent fails with a clear message
-when the port is busy or missing instead of leaving a retry loop behind.
-Diagnostics from the child go to `headless-<session>.log` in the log directory.
+when the port is busy or missing at startup instead of leaving a retry loop
+behind. Diagnostics from the child go to `headless-<session>.log` in the log
+directory.
 
 ### Listing and stopping sessions
 

@@ -9,6 +9,7 @@ package pump
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -20,6 +21,10 @@ import (
 
 // ErrOffline is returned by Write when no serial port is currently open.
 var ErrOffline = errors.New("pump: serial port offline")
+
+// ErrReopenExhausted is returned by Run when the port cannot be reopened after
+// MaxReopenAttempts consecutive failures.
+var ErrReopenExhausted = errors.New("pump: serial reopen attempts exhausted")
 
 // Port is the subset of serial.Port the pump needs.
 type Port interface {
@@ -45,16 +50,20 @@ type Config struct {
 	ReadTimeout    time.Duration
 	ReopenDelay    time.Duration
 	MaxReopenDelay time.Duration
+	// MaxReopenAttempts bounds consecutive failed reopen attempts before Run
+	// gives up. Zero selects the default (5); a negative value retries forever.
+	MaxReopenAttempts int
 }
 
-// DefaultConfig matches the design defaults: 4 KiB reads, short read timeout
-// and a bounded reopen backoff.
+// DefaultConfig matches the design defaults: 4 KiB reads, short read timeout,
+// a bounded reopen backoff and at most 5 consecutive reopen attempts.
 func DefaultConfig() Config {
 	return Config{
-		ReadSize:       4096,
-		ReadTimeout:    100 * time.Millisecond,
-		ReopenDelay:    500 * time.Millisecond,
-		MaxReopenDelay: 5 * time.Second,
+		ReadSize:          4096,
+		ReadTimeout:       100 * time.Millisecond,
+		ReopenDelay:       500 * time.Millisecond,
+		MaxReopenDelay:    5 * time.Second,
+		MaxReopenAttempts: 5,
 	}
 }
 
@@ -71,6 +80,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxReopenDelay < c.ReopenDelay {
 		c.MaxReopenDelay = c.ReopenDelay
+	}
+	if c.MaxReopenAttempts == 0 {
+		c.MaxReopenAttempts = d.MaxReopenAttempts
 	}
 	return c
 }
@@ -127,9 +139,12 @@ func (p *Pump) notify() {
 
 // Run reads the port until ctx is cancelled. Port errors trigger a reopen with
 // exponential backoff capped at MaxReopenDelay; the ring keeps growing across
-// reconnects as long as the process lives.
+// reconnects as long as the process lives. After MaxReopenAttempts consecutive
+// failures Run returns ErrReopenExhausted so the caller can exit instead of
+// retrying a missing device forever.
 func (p *Pump) Run(ctx context.Context) error {
 	delay := p.cfg.ReopenDelay
+	attempts := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -144,7 +159,16 @@ func (p *Pump) Run(ctx context.Context) error {
 				_ = port.Close()
 			}
 			p.status(false, name, err)
-			p.log.Warn("serial open failed", "port", name, "err", err, "retry_in", delay)
+			attempts++
+			if p.cfg.MaxReopenAttempts > 0 && attempts >= p.cfg.MaxReopenAttempts {
+				p.log.Error("serial open gave up", "port", name, "err", err, "attempts", attempts)
+				target := name
+				if target == "" {
+					target = "serial port"
+				}
+				return fmt.Errorf("%w after %d attempts: %s: %v", ErrReopenExhausted, attempts, target, err)
+			}
+			p.log.Warn("serial open failed", "port", name, "err", err, "attempt", attempts, "max", p.cfg.MaxReopenAttempts, "retry_in", delay)
 			if !sleepCtx(ctx, delay) {
 				return ctx.Err()
 			}
@@ -152,6 +176,7 @@ func (p *Pump) Run(ctx context.Context) error {
 			continue
 		}
 
+		attempts = 0
 		delay = p.cfg.ReopenDelay
 		p.setPort(port, name)
 		p.status(true, name, nil)

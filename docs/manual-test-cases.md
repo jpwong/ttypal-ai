@@ -152,5 +152,5 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board
 | H01 | RX 1 MiB | 板子 `head -c 1048576 /dev/zero \| tr '\0' 'A'` | SHA256 一致，无丢失 |
 | H02 | TX 1 MiB | `serialprobe --payload` + 板子 `sha256sum` | 哈希一致 |
 | H03 | 持续接收 | 10 MiB | 如有丢失，日志/API 中 GAP 可见 |
-| H04 | 重新打开 | 拔插 USB | 自动重连或明确报错 |
+| H04 | 重新打开 | 拔插 USB | 5 次重试内插回自动恢复；超限后退出并明确报错 |
 | H05 | 心跳 | 空闲 5 分钟 | session 保持可用 |

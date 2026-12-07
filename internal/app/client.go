@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -152,7 +153,17 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		defer stop()
 	}
 
-	go func() { _ = dev.Run(ctx) }()
+	// The pump gives up after a bounded number of reopen attempts. Carry that
+	// fatal error into the session loop so the process exits instead of
+	// lingering with a dead serial port.
+	pumpErr := make(chan error, 1)
+	go func() {
+		err := dev.Run(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			pumpErr <- err
+			cancel()
+		}
+	}()
 	go sess.Run(ctx)
 
 	bridgeTokenVal := *bridgeToken
@@ -231,28 +242,33 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 			Log:     logPath,
 		})
 		<-ctx.Done()
-		return 0
-	}
-
-	if useRaw {
+	} else if useRaw {
 		runRawConsole(ctx, cancel, sess, sub, stdout, stderr, logger)
-		return 0
-	}
-
-	for {
-		select {
-		case <-ctx.Done():
-			return 0
-		case <-sub.Done():
-			return 0
-		case ev := <-sub.C:
-			if ev.Gap > 0 {
-				fmt.Fprintf(stdout, "\r\n[ttypal] gap: lost %d bytes\r\n", ev.Gap)
-			}
-			if _, err := stdout.Write(ev.Data); err != nil {
-				return 0
+	} else {
+	follow:
+		for {
+			select {
+			case <-ctx.Done():
+				break follow
+			case <-sub.Done():
+				break follow
+			case ev := <-sub.C:
+				if ev.Gap > 0 {
+					fmt.Fprintf(stdout, "\r\n[ttypal] gap: lost %d bytes\r\n", ev.Gap)
+				}
+				if _, err := stdout.Write(ev.Data); err != nil {
+					break follow
+				}
 			}
 		}
+	}
+
+	select {
+	case err := <-pumpErr:
+		fmt.Fprintf(stderr, "ttypal client: %v\n", err)
+		return 1
+	default:
+		return 0
 	}
 }
 
