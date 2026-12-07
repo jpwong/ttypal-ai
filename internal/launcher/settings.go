@@ -105,6 +105,40 @@ func DefaultSettings() Settings {
 	}
 }
 
+// cleanPath trims whitespace and the quotes Explorer's "Copy as path" adds, so
+// a pasted "C:\dir\ca.pem" is not passed to the child as a literal quote.
+func cleanPath(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && (s[0] == '"' && s[len(s)-1] == '"' || s[0] == '\'' && s[len(s)-1] == '\'') {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
+}
+
+// normalizePaths cleans the path fields so the form, the saved file and the
+// command line all agree on one spelling.
+func (s *Settings) normalizePaths() {
+	s.LogDir = cleanPath(s.LogDir)
+	s.AttachCA = cleanPath(s.AttachCA)
+	s.BridgeCA = cleanPath(s.BridgeCA)
+}
+
+// validateCA rejects a CA bundle that cannot be read before the UI closes, so
+// the error is visible in the form instead of a one-line flash afterwards.
+func validateCA(path string) error {
+	if path == "" {
+		return nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("CA 文件无法读取（%v）：%s", err, path)
+	}
+	if fi.IsDir() {
+		return fmt.Errorf("CA 路径是目录，不是证书文件：%s", path)
+	}
+	return nil
+}
+
 // SettingsPath returns the per-user launcher settings file.
 func SettingsPath() (string, error) {
 	dir, err := os.UserConfigDir()
@@ -144,6 +178,7 @@ func LoadSettings() (Settings, error) {
 	if s.AttachMode != "ro" {
 		s.AttachMode = "rw"
 	}
+	s.normalizePaths()
 	return s, nil
 }
 
@@ -151,6 +186,7 @@ func LoadSettings() (Settings, error) {
 // not apply on Windows, where the file inherits %APPDATA% ACLs, so the token
 // stored here is only as protected as the user profile.
 func SaveSettings(s Settings) error {
+	s.normalizePaths()
 	path, err := SettingsPath()
 	if err != nil {
 		return err
@@ -167,6 +203,7 @@ func SaveSettings(s Settings) error {
 
 // Validate checks the fields needed to start the selected mode.
 func (s Settings) Validate() error {
+	s.normalizePaths()
 	if s.LogRotateMB < 0 {
 		return fmt.Errorf("日志轮转大小不能为负数")
 	}
@@ -190,6 +227,9 @@ func (s Settings) Validate() error {
 		if s.AttachMode != "rw" && s.AttachMode != "ro" {
 			return fmt.Errorf("远程模式必须是 rw 或 ro")
 		}
+		if err := validateCA(s.AttachCA); err != nil {
+			return err
+		}
 	case "client":
 		if s.Baud <= 0 {
 			return fmt.Errorf("波特率必须大于 0")
@@ -209,6 +249,9 @@ func (s Settings) Validate() error {
 		}
 		if s.Share != "rw" && s.Share != "ro" {
 			return fmt.Errorf("分享模式必须是 rw 或 ro")
+		}
+		if err := validateCA(s.BridgeCA); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -251,7 +294,7 @@ func (s Settings) Command() ([]string, []string) {
 			env = append(env, "TTYPAL_REMOTE_TOKEN="+s.AttachToken)
 		}
 		if s.AttachCA != "" {
-			args = append(args, "--ca", s.AttachCA)
+			args = append(args, "--ca", cleanPath(s.AttachCA))
 		}
 		if s.AttachInsecure {
 			args = append(args, "--insecure")
@@ -282,7 +325,7 @@ func (s Settings) Command() ([]string, []string) {
 				env = append(env, "TTYPAL_BRIDGE_TOKEN="+s.BridgeToken)
 			}
 			if s.BridgeCA != "" {
-				args = append(args, "--bridge-ca", s.BridgeCA)
+				args = append(args, "--bridge-ca", cleanPath(s.BridgeCA))
 			}
 			if s.BridgeInsecure {
 				args = append(args, "--bridge-insecure")
@@ -297,7 +340,7 @@ func (s Settings) Command() ([]string, []string) {
 		args = append(args, "--profile", s.Profile)
 	}
 	if s.LogDir != "" {
-		args = append(args, "--log-dir", s.LogDir)
+		args = append(args, "--log-dir", cleanPath(s.LogDir))
 	}
 	args = append(args, "--log-rotate-mb", strconv.Itoa(s.LogRotateMB))
 	args = append(args, "--log-keep", strconv.Itoa(s.LogKeep))

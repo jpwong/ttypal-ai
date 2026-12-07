@@ -347,6 +347,12 @@ Every page has a **说明** panel that explains the modes in plain language, so 
 new user can tell the difference between a foreground raw console and a
 headless background session before starting anything.
 
+Path fields accept the quoted form that Explorer's "Copy as path" produces;
+the surrounding quotes are removed before the command is built. The launcher
+also checks that the CA file is readable before it closes its window, so a
+missing certificate is reported in the status line instead of the console
+flashing a one-line error.
+
 ### Keys and mouse
 
 | Input | Action |

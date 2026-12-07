@@ -1,6 +1,8 @@
 package launcher
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -162,5 +164,51 @@ func TestCommandWorksForIncompleteForm(t *testing.T) {
 	args, _ := s.Command()
 	if len(args) == 0 || args[0] != "client" {
 		t.Fatalf("Command() = %v, want a client command", args)
+	}
+}
+
+// Explorer's "Copy as path" hands over a quoted path; passing the quotes on to
+// the child made attach fail with a file-not-found error right after the UI
+// closed.
+func TestCopyAsPathQuotesAreTrimmed(t *testing.T) {
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "relay-ca.pem")
+	if err := os.WriteFile(ca, []byte("-----BEGIN CERTIFICATE-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := DefaultSettings()
+	s.Mode = "attach"
+	s.AttachRelay = "tls://relay:7443"
+	s.AttachDevice = "tester-01/ps25"
+	s.AttachCA = `"` + ca + `"`
+	s.LogDir = `  "` + dir + `"  `
+
+	args, _, err := s.Args()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsPair(args, "--ca", ca) {
+		t.Fatalf("args = %v, want --ca %s", args, ca)
+	}
+	if !containsPair(args, "--log-dir", dir) {
+		t.Fatalf("args = %v, want --log-dir %s", args, dir)
+	}
+}
+
+func TestValidateRejectsUnreadableCA(t *testing.T) {
+	s := DefaultSettings()
+	s.Mode = "attach"
+	s.AttachRelay = "tls://relay:7443"
+	s.AttachDevice = "tester-01/ps25"
+
+	s.AttachCA = filepath.Join(t.TempDir(), "missing.pem")
+	if err := s.Validate(); err == nil {
+		t.Fatal("Validate() = nil, want an error for a missing CA file")
+	}
+
+	s.AttachCA = t.TempDir()
+	if err := s.Validate(); err == nil {
+		t.Fatal("Validate() = nil, want an error for a CA directory")
 	}
 }
