@@ -43,6 +43,28 @@ ttypal-send --wait "# " "uname -a"
 ttypal-tail -n 50
 ```
 
+## Remote serial (Go components)
+
+A remote serial path lives in [`go/`](go/README.md): a single Go binary that can
+expose a local serial port through an internal relay and attach to it from
+another machine, with history replay, gap markers, single-writer leases and
+token/ACL authentication.
+
+```bash
+cd go && go build -o dist/ttypal ./cmd/ttypal
+
+dist/ttypal relay  --config relay.toml                  # Linux only
+dist/ttypal bridge --config ttypal-bridge.toml          # on the tester PC
+dist/ttypal attach --relay tls://relay:7443 \
+  --device tester-01/sv15 --token "$TTYPAL_REMOTE_TOKEN"
+```
+
+It also provides `ttypal client` (local session with a full-screen TUI and a
+local control API), `ttypal send|tail|status|ctl` and `ttypal launch`. The design
+is in [docs/remote-serial-design.md](docs/remote-serial-design.md); the user
+manual is [docs/go-manual.md](docs/go-manual.md). The Python package above
+remains the stable local tool and is not affected.
+
 ## Terminal-safe output
 
 Board output and log *display* are rendered through a control-byte filter. A

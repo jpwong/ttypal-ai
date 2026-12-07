@@ -1,0 +1,124 @@
+# GoReleaser configuration for the Go components (bridge / relay / client).
+#
+#   make snapshot-go     # local dry run, no upload
+#   make release-go      # needs a clean tree + a pushed tag; uploads to GitHub
+#
+# The version is injected from the git tag (v0.10.0 -> 0.10.0), so the Go tree
+# has no version number to bump: see AGENTS.md "Release Workflow".
+version: 2
+
+project_name: ttypal
+
+builds:
+  - id: ttypal
+    dir: ./go
+    main: ./cmd/ttypal
+    binary: ttypal
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/jpwong/ttypal-ai/go/internal/version.Version={{ .Version }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+  # Legacy name kept for the tester instructions and older shortcuts.
+  - id: ttypal-bridge
+    dir: ./go
+    main: ./cmd/ttypal-bridge
+    binary: ttypal-bridge
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/jpwong/ttypal-ai/go/internal/version.Version={{ .Version }}
+    goos:
+      - windows
+    goarch:
+      - amd64
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - LICENSE
+      - go/README.md
+      - go/ttypal-bridge.toml.example
+      - go/relay.toml.example
+      - go/tokens.toml.example
+
+checksum:
+  name_template: checksums.txt
+
+# Debian/RPM packages for the relay host. The service is installed but not
+# enabled: it needs /etc/ttypal/relay.toml and tokens.toml first.
+nfpms:
+  - id: ttypal
+    package_name: ttypal
+    vendor: ttypal
+    homepage: https://github.com/jpwong/ttypal-ai
+    maintainer: ttypal
+    description: |-
+      Remote serial bridge, relay and client for ttypal.
+      Provides `ttypal relay` for a Linux relay host.
+    license: MIT
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+    builds:
+      - ttypal
+    contents:
+      - src: go/relay.toml.example
+        dst: /etc/ttypal/relay.toml.example
+      - src: go/tokens.toml.example
+        dst: /etc/ttypal/tokens.toml.example
+      - src: go/packaging/ttypal-relay.service
+        dst: /usr/lib/systemd/system/ttypal-relay.service
+
+release:
+  draft: false
+  prerelease: auto
+  footer: |
+    Verify the download with:
+      sha256sum -c checksums.txt --ignore-missing
+    Windows bridge: unzip, copy ttypal-bridge.toml.example to
+    ttypal-bridge.toml, fill in relay.url / token / device_id, then run
+    `ttypal.exe bridge --config ttypal-bridge.toml`.
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "^Merge"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+# Code signing is left to the release environment (it needs a certificate or a
+# key). For Windows Authenticode, build on Windows or use osslsigncode in a
+# post-build script. For checksums, cosign/minisign works like this:
+#
+# signs:
+#   - cmd: cosign
+#     artifacts: checksum
+#     args: ["sign-blob", "--yes", "--output-signature=${signature}", "${artifact}"]

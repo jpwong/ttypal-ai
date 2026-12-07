@@ -6,9 +6,10 @@ PyPI: `ttypal-ai` | CLI: `ttypal`, `ttypal-send`, `ttypal-tail`, `ttypal-daemon`
 
 | Command | Description |
 |---------|-------------|
-| `make test` | Run all automated tests |
+| `make test` | Run all automated tests (Python + Go) |
 | `make test-unit` | Unit tests only (fast, no subprocess/CLI tests) |
 | `make test-e2e` | CLI e2e tests only |
+| `make test-go` | Go components only (`go vet` + `go test` in `go/`) |
 | `make install` | Editable install in venv |
 | `make build` | Build distribution packages (sdist + wheel) |
 | `make release` | Full release: version check → clean dist → build → PyPI upload → conditional cskills publish |
@@ -30,6 +31,12 @@ PyPI: `ttypal-ai` | CLI: `ttypal`, `ttypal-send`, `ttypal-tail`, `ttypal-daemon`
 3. `git add -A && git commit -m "chore: bump version to X.Y.Z"`
 4. `make release` — build, upload to PyPI, publish cskills only if the skill changed
 5. `git tag vX.Y.Z && git push --tags`
+6. Go binaries (bridge / relay / client): the same tag triggers the `release-go`
+   workflow, which runs `go vet`/`go test` and publishes the archives, checksums
+   and deb/rpm packages to GitHub Releases. The Go version is injected from the
+   tag (`-X …/internal/version.Version`), so there is no Go source version to
+   bump. Dry run locally with `make snapshot-go`; release by hand with
+   `make release-go` (requires a clean, tagged tree).
 
 ## Conventions
 
@@ -52,7 +59,9 @@ Every feature change MUST include a documentation scan:
 ## Documentation Index
 
 - @docs/architecture.md — project structure, design decisions, known issues
-- @docs/remote-serial-design.md — 远程串口设计（Go bridge + Python relay/client）
+- @docs/remote-serial-design.md — 远程串口设计（Go bridge/relay/client）
+- @go/README.md — Go 组件（bridge / relay / client / TUI / launcher）使用与状态
+- @docs/go-manual.md — Go 版使用手册（安装、会话、TUI、远程串口、排错、迁移）
 - @docs/test-cases.md — automated test case descriptions
 - @docs/manual-test-cases.md — real machine test cases for regression
 - @docs/zmodem-bench.md — ZMODEM performance report
