@@ -94,12 +94,12 @@ RX 历史环和回放区间计算。
 | `TestSendWaitTimesOutWhenOnlyTheEchoContainsThePrompt` | 只有回显包含 prompt 时超时 |
 | `TestExpectSendAndExpectSendWait` | 先等文本再发送 |
 | `TestLongSendWaitStillGetsAResponse` | 长时间等待仍有响应写回 |
-| `TestOversizedRequestIsRejected` | 超过 1 MiB 的请求被拒绝 |
+| `TestOversizedRequestIsRejected` | 超过请求上限 1 字节的请求被拒绝 |
 | `TestTCPAuthentication` | Windows 风格 TCP 必须带 token |
-| `TestSocketAndSessionFilePermissions` | socket 和 session 文件权限 0600 |
+| `TestSocketAndSessionFilePermissions` | Unix 检查 socket 和 session 文件权限 0600；Windows 检查回环 TCP 端点在发现文件里带 token |
 | `TestSessionFileSymlinkIsNotFollowed` | 不跟随被种植的符号链接 |
 | `TestLoadSessionRejectsForeignEndpoints` | 拒绝其他用户/非回环端点 |
-| `TestClosingAnOlderSessionKeepsTheNewerSocket` | 旧实例退出不删除新 socket |
+| `TestClosingAnOlderSessionKeepsTheNewerSocket` | 旧实例退出不删除新会话的 socket 和发现文件 |
 | `TestBridgeAndShareControls` | bridge/share 运行时控制 |
 | `TestLogAndUnknown` | log 命令与未知命令错误码 |
 | `TestLiveSession` | 只把 API 有响应的会话视为 live；关闭后不再 live |

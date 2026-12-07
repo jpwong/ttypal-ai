@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -123,16 +124,35 @@ func dialTest(t *testing.T, endpoint string) net.Conn {
 	return c
 }
 
-func call(t *testing.T, socket string, req map[string]any) map[string]any {
+// tokenFor returns the token a client needs for endpoint. UNIX sockets do not
+// use one; the loopback TCP endpoint on Windows does, and the token is read
+// from the discovery file exactly like a real client does.
+func tokenFor(t *testing.T, endpoint string) string {
 	t.Helper()
-	c := dialTest(t, socket)
-	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-	if err := json.NewEncoder(c).Encode(req); err != nil {
+	if !strings.HasPrefix(endpoint, "tcp://") {
+		return ""
+	}
+	entries, err := os.ReadDir(Dir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	var resp map[string]any
-	if err := json.NewDecoder(c).Decode(&resp); err != nil {
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "ttypal-") || !strings.HasSuffix(e.Name(), ".session") {
+			continue
+		}
+		name := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "ttypal-"), ".session")
+		if info, ok := LoadSession(name); ok && info.Socket == endpoint {
+			return info.Token
+		}
+	}
+	t.Fatalf("no discovery file carries the token for %s", endpoint)
+	return ""
+}
+
+func call(t *testing.T, socket string, req map[string]any) map[string]any {
+	t.Helper()
+	resp, err := NewClientWithToken(socket, tokenFor(t, socket), 3*time.Second).Request(req)
+	if err != nil {
 		t.Fatal(err)
 	}
 	return resp
@@ -243,15 +263,9 @@ func TestLongSendWaitStillGetsAResponse(t *testing.T) {
 
 	// The request must survive longer than the 10 s read deadline: the response
 	// write gets its own deadline.
-	c := dialTest(t, socket)
-	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
 	req := map[string]any{"cmd": "send_wait", "data": "sleep", "prompt": "never-matches", "timeout": 12}
-	if err := json.NewEncoder(c).Encode(req); err != nil {
-		t.Fatal(err)
-	}
-	var resp map[string]any
-	if err := json.NewDecoder(c).Decode(&resp); err != nil {
+	resp, err := NewClientWithToken(socket, tokenFor(t, socket), 30*time.Second).Request(req)
+	if err != nil {
 		t.Fatalf("no response after a 12 s wait: %v", err)
 	}
 	if resp["code"] != "wait_timeout" {
@@ -265,8 +279,12 @@ func TestOversizedRequestIsRejected(t *testing.T) {
 	c := dialTest(t, socket)
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	blob := strings.Repeat("a", maxRequestLine+64)
-	if _, err := c.Write([]byte(`{"cmd":"send","data":"` + blob + `"}`)); err != nil {
+	// Send exactly maxRequestLine+1 bytes: one byte over the limit. Sending more
+	// would leave unread data in the socket, and closing it would reset the
+	// connection on Windows before the error response could be read.
+	const prefix = `{"cmd":"send","data":"`
+	blob := strings.Repeat("a", maxRequestLine+1-len(prefix))
+	if _, err := c.Write([]byte(prefix + blob)); err != nil {
 		t.Fatal(err)
 	}
 	var resp map[string]any
@@ -320,13 +338,29 @@ func TestTCPAuthentication(t *testing.T) {
 }
 
 func TestSocketAndSessionFilePermissions(t *testing.T) {
-	_, _, socket := startAPI(t)
+	srv, _, socket := startAPI(t)
+
+	if runtime.GOOS == "windows" {
+		// There is no socket file: the endpoint is loopback TCP, so the token in
+		// the session file is what protects it.
+		if !strings.HasPrefix(socket, "tcp://127.0.0.1:") {
+			t.Fatalf("endpoint = %q, want loopback TCP", socket)
+		}
+		info, ok := LoadSession(srv.name)
+		if !ok {
+			t.Fatal("session file not readable")
+		}
+		if info.Token == "" {
+			t.Fatal("loopback TCP session file must carry a token")
+		}
+		return
+	}
 
 	fi, err := os.Stat(socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+	if fi.Mode().Perm() != 0o600 {
 		t.Fatalf("socket mode = %v, want 0600", fi.Mode().Perm())
 	}
 
@@ -334,7 +368,7 @@ func TestSocketAndSessionFilePermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && sfi.Mode().Perm() != 0o600 {
+	if sfi.Mode().Perm() != 0o600 {
 		t.Fatalf("session file mode = %v, want 0600", sfi.Mode().Perm())
 	}
 }
@@ -384,7 +418,8 @@ func TestLoadSessionRejectsForeignEndpoints(t *testing.T) {
 		"relative.sock",
 		"",
 	} {
-		if err := os.WriteFile(path, []byte(`{"socket":"`+socket+`","pid":1}`), 0o600); err != nil {
+		// %q quotes the path so Windows backslashes stay valid JSON.
+		if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"socket":%q,"pid":1}`, socket)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := LoadSession(name); ok {
@@ -392,7 +427,7 @@ func TestLoadSessionRejectsForeignEndpoints(t *testing.T) {
 		}
 	}
 
-	if err := os.WriteFile(path, []byte(`{"socket":"`+SocketPath(name)+`","pid":1}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"socket":%q,"pid":1}`, SocketPath(name))), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := LoadSession(name); !ok {
@@ -518,10 +553,16 @@ func TestClosingAnOlderSessionKeepsTheNewerSocket(t *testing.T) {
 
 	// The older session must not delete the socket the newer one owns.
 	old.Close()
-	if _, err := os.Stat(young.SocketPath()); err != nil {
-		t.Fatalf("newer session lost its socket: %v", err)
+	if runtime.GOOS != "windows" {
+		if _, err := os.Stat(young.SocketPath()); err != nil {
+			t.Fatalf("newer session lost its socket: %v", err)
+		}
 	}
-	if resp, err := NewClient(young.SocketPath(), 3*time.Second).Request(map[string]any{"cmd": "status"}); err != nil {
+	if info, ok := LoadSession(young.name); !ok || info.Socket != young.SocketPath() {
+		t.Fatalf("newer session lost its discovery file: %+v", info)
+	}
+	if resp, err := NewClientWithToken(young.SocketPath(), tokenFor(t, young.SocketPath()), 3*time.Second).
+		Request(map[string]any{"cmd": "status"}); err != nil {
 		t.Fatalf("newer session unusable: %v", err)
 	} else if resp["status"] != "ok" {
 		t.Fatalf("resp = %v", resp)
@@ -529,13 +570,16 @@ func TestClosingAnOlderSessionKeepsTheNewerSocket(t *testing.T) {
 }
 
 // roundTrip is call without t.Fatal, so it can be used from a goroutine.
-func roundTrip(socket string, req map[string]any, timeout time.Duration) (map[string]any, error) {
-	c, err := net.Dial("unix", socket)
+func roundTrip(socket, token string, req map[string]any, timeout time.Duration) (map[string]any, error) {
+	c, err := dialEndpoint(socket, timeout)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(timeout))
+	if token != "" {
+		req = cloneWithToken(req, token)
+	}
 	if err := json.NewEncoder(c).Encode(req); err != nil {
 		return nil, err
 	}
@@ -548,6 +592,7 @@ func roundTrip(socket string, req map[string]any, timeout time.Duration) (map[st
 
 func TestExpectSendAndExpectSendWait(t *testing.T) {
 	_, backend, socket := startAPI(t)
+	token := tokenFor(t, socket)
 	ring := backend.sess.Ring()
 
 	// expect_send: the expected text only appears after the request starts.
@@ -556,7 +601,7 @@ func TestExpectSendAndExpectSendWait(t *testing.T) {
 	var reqErr error
 	go func() {
 		defer close(done)
-		resp, reqErr = roundTrip(socket, map[string]any{
+		resp, reqErr = roundTrip(socket, token, map[string]any{
 			"cmd": "expect_send", "expect": "login: ", "data": "root", "timeout": 2,
 		}, 5*time.Second)
 	}()
@@ -578,7 +623,7 @@ func TestExpectSendAndExpectSendWait(t *testing.T) {
 	done = make(chan struct{})
 	go func() {
 		defer close(done)
-		resp, reqErr = roundTrip(socket, map[string]any{
+		resp, reqErr = roundTrip(socket, token, map[string]any{
 			"cmd": "expect_send_wait", "expect": "Password: ", "data": "secret",
 			"prompt": "# ", "timeout": 2,
 		}, 5*time.Second)
@@ -600,8 +645,7 @@ func TestExpectSendAndExpectSendWait(t *testing.T) {
 
 func TestLiveSession(t *testing.T) {
 	srv, _, _ := startAPI(t)
-	base := filepath.Base(srv.SocketPath())
-	name := strings.TrimSuffix(strings.TrimPrefix(base, "ttypal-"), ".sock")
+	name := srv.name
 
 	info, live := LiveSession(name)
 	if !live {
