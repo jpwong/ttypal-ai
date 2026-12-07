@@ -10,6 +10,7 @@ all: build
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/$(BINARY) ./cmd/ttypal
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/$(BINARY)-launcher ./cmd/ttypal-launcher
 
 vet:
 	go vet ./...
@@ -26,6 +27,7 @@ fmt:
 install: build
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m0755 dist/$(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
+	install -m0755 dist/$(BINARY)-launcher $(DESTDIR)$(PREFIX)/bin/$(BINARY)-launcher
 
 clean:
 	rm -rf dist

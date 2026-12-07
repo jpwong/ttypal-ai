@@ -112,12 +112,12 @@ port while disconnected, so history survives an outage.
 ## Local integration
 
 `attach` runs the same session hub as a local client. It creates the history
-ring, log, control API and TUI. Therefore `send`, `tail`, `status`, `ctl` and
-the TUI behave identically for local and remote sessions.
+ring, log, control API and raw console. Therefore `send`, `tail`, `status`,
+`ctl` and the raw console behave identically for local and remote sessions.
 
 Gap, serial-status and relay-error markers are written into the session log and
-the TUI. A revoked lease or a bridge restart produces a visible marker rather
-than silent truncation.
+the raw console. A revoked lease or a bridge restart produces a visible marker
+rather than silent truncation.
 
 ## Configuration
 

@@ -59,17 +59,22 @@ imply the skill can access the serial console by itself.
   sanitized port (`/dev/ttyUSB0` -> `_dev_ttyUSB0`) or the device id with `/`
   replaced by `_` (`tester-01/sv15` -> `tester-01_sv15`). Prefer an explicit
   `--session` name.
-- `ttypal send|tail|status|ctl -S <session>` talk to that session's control
-  socket. They never open the serial device themselves.
-- One process owns a port. Starting a second `ttypal client` on the same
-  `/dev/ttyUSB*` does not fail fast: it retries the open forever and the session
-  looks empty. Check for an existing session first.
+- `ttypal send|tail|status|ctl|stop -S <session>` talk to that session's control
+  socket. They never open the serial device themselves. `ttypal ls` lists every
+  live session, foreground or headless.
+- One process owns a port. A foreground `ttypal client` on a busy port retries
+  the open forever and the session looks empty, so check `ttypal ls` first.
+  `--headless` fails fast instead: it exits 1 when the port cannot be opened.
+- Session names are unique among live sessions: starting a second client or
+  attach with an existing live name is refused (pid and port are reported).
+  Use a different `--session`, or `ttypal stop` the old one first.
 - A relay device allows exactly one client at a time; a second attach gets
   `busy`.
 
 Session discovery lives in `$XDG_RUNTIME_DIR` on Linux
 (`/run/user/<uid>/ttypal-<session>.{sock,session}`), `%TEMP%` on Windows, and
-`/tmp` when `XDG_RUNTIME_DIR` is unset. List it with:
+`/tmp` when `XDG_RUNTIME_DIR` is unset. Use `ttypal ls` for live sessions and
+`ttypal ls --all` to see stale files. Without the CLI:
 
 ```bash
 ls -l "${XDG_RUNTIME_DIR:-/tmp}"/ttypal-*.session 2>/dev/null
@@ -133,10 +138,13 @@ session is not misreported as a board failure.
   name:
 
   ```bash
-  ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --no-tui --follow=false
+  ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --headless
   ```
 
-  Without `--no-tui` it opens the full-screen TUI, which is for humans.
+  `--headless` detaches (`setsid`) and returns once the port is open, so it is
+  safe to call without a harness background facility. Without it, the client
+  takes over the terminal as a raw console, which is for humans. End a detached
+  session with `ttypal stop -S board`.
 - **No session and the port/baud are unknown**: stop and ask the user. There are
   no board profiles; `--port`/`--baud` are explicit.
 - **Start fails**: inspect the session log (`ttypal status -S <session>` prints
@@ -275,13 +283,18 @@ revoked write lease downgrades the session to read-only with a visible marker.
 TLS is mandatory; pin a private CA with `--ca` (attach) or `relay.ca_file`
 (bridge). `--insecure` is for local testing only.
 
-## TUI (human-driven sessions)
+## Raw console (human-driven sessions)
 
-Keys: `Ctrl-G` toggle log/edit focus, `Alt-B`/`F2` bridge on/off,
-`Alt-S`/`F3` share rw/ro, `Alt-Q`/`F10`/`Ctrl-]` quit, `PgUp`/`PgDn` scroll,
-`End` back to live. In log focus every key goes to the device (Tab completion,
-arrows, Ctrl-C); in edit focus `Enter` sends the line and `Backspace`/history are
-local. The mouse toolbar is clickable.
+In a terminal, `ttypal client` / `ttypal attach` hand the terminal to the
+device: RX bytes go to stdout unchanged, every key goes to the device, and
+`Ctrl-]` leaves the console. Full-screen programs (`vi`, `top`) and colours work
+because nothing is parsed or re-flowed.
+
+The device keeps its own console size. If a full-screen program draws outside
+the window, set the board's tty once: `stty rows 30 cols 100`.
+
+For bridge/share toggles use `ttypal ctl -S <session> ...`; there is no in-console
+toolbar.
 
 ## Error handling
 

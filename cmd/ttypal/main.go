@@ -47,13 +47,17 @@ func main() {
 	case "relay":
 		code = app.RunRelay(os.Args[2:], os.Stdout, os.Stderr)
 	case "launch":
-		code = app.RunLaunch(os.Args[2:], os.Stdout, os.Stderr)
+		code = app.RunLauncher(os.Args[2:], os.Stdout, os.Stderr)
 	case "send":
 		code = app.RunSend(os.Args[2:], os.Stdout, os.Stderr)
 	case "tail":
 		code = app.RunTail(os.Args[2:], os.Stdout, os.Stderr)
 	case "status":
 		code = app.RunStatus(os.Args[2:], os.Stdout, os.Stderr)
+	case "ls":
+		code = app.RunList(os.Args[2:], os.Stdout, os.Stderr)
+	case "stop":
+		code = app.RunStop(os.Args[2:], os.Stdout, os.Stderr)
 	case "ctl":
 		code = app.RunCtl(os.Args[2:], os.Stdout, os.Stderr)
 	default:
@@ -76,6 +80,8 @@ Usage:
   ttypal send [flags] CMD send a command to a running session
   ttypal tail [flags]     follow a running session's log
   ttypal status [flags]   show session/bridge status
+  ttypal ls [flags]       list every live session (foreground and headless)
+  ttypal stop [flags]     stop a running session
   ttypal ctl [flags] ...  control bridge/share on a running session
   ttypal version          print version
 

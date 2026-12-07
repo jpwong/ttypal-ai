@@ -12,14 +12,16 @@ cmd/
 │                      send, tail, status, ctl, version)
 ├── certgen/           development CA/certificate generator
 ├── serialprobe/       hardware RX/TX diagnostic tool
-└── ttypal-launcher/   standalone launcher window
+└── ttypal-launcher/   standalone launcher UI (tview)
 
 internal/
 ├── api/               local JSON control API, session discovery, client
-├── app/               subcommand wiring, TUI, control CLI, publisher
+├── app/               subcommand wiring, raw console, control CLI, publisher
 ├── bridge/            bridge runtime: replay, live stream, TX, STATUS
 ├── config/            bridge/relay TOML config and validation
-├── launcher/          settings form and persisted launcher settings
+├── launcher/          persisted launcher settings and client argv builder
+├── launchui/          tview launcher: config pages, help, session list
+├── sessions/          session discovery, liveness probing and stop
 ├── link/              TLS dialer, HELLO, heartbeat, reconnect
 ├── logging/           timestamped, size-rotated console log
 ├── platform/          timer resolution helpers
@@ -39,7 +41,7 @@ A **session** is one process that owns a byte source. It has:
 
 - a name (default: sanitized port or device id),
 - a history ring of the last `history_bytes` (8 MiB by default),
-- a fan-out to subscribers (TUI, follow mode, API, bridge publisher),
+- a fan-out to subscribers (raw console, follow mode, API, bridge publisher),
 - a console log,
 - a discovery file with the control endpoint.
 
@@ -62,7 +64,7 @@ bytes and continues from the oldest buffered byte, so a gap is always visible.
 - `MaxFiles` archives retained; older ones are removed,
 - mode `0600`; the directory is created with `0700`,
 - an unterminated line from a previous process is separated before appending,
-- writes are serialized, so the TUI, follow mode and API never interleave
+- writes are serialized, so the raw console, follow mode and API never interleave
   partial lines.
 
 Rotation renames the active file and immediately creates a new one at the same
@@ -72,8 +74,7 @@ active path stays stable for the status API.
 `--log-timestamps=false` disables prefixes and writes the raw byte stream.
 `--log-rotate-mb 0` disables rotation.
 
-Diagnostics use `log/slog` and go to stderr, or to
-`client-<session>.debug.log` while the TUI owns the screen.
+Diagnostics use `log/slog` and go to stderr.
 
 ## Control API
 
@@ -146,15 +147,47 @@ sessions before starting another one.
 fails (busy, permissions, invalid configuration), no discovery file is written
 and a running instance keeps its own metadata.
 
-## TUI
+## Raw console
 
-The TUI is a Bubble Tea model (`internal/app/tui.go`). The log area is the
-default focus, so keystrokes go straight to the device (shell completion,
-arrows, `Ctrl-C`). `Ctrl-G` switches to the local edit line. Mouse clicks focus
-the log or the input line, and the toolbar toggles bridge/share/focus/clear/quit.
+`internal/app/console.go` owns the interactive path. When stdin and stdout are
+terminals (and `--headless` is not set), the client puts the local terminal into
+raw mode, writes every RX byte to stdout unchanged and forwards stdin bytes to
+the device. `Ctrl-]` (0x1d) is consumed locally and ends the session.
 
-The TUI never draws diagnostics; they go to `client-<session>.debug.log`. The
-control API stays available while the TUI runs.
+Nothing in this path parses or rewrites the stream, so colours, cursor
+addressing and full-screen programs work. The device keeps its own console size;
+`stty rows/cols` on the board is how it is matched to the local window.
+
+Without a terminal, the same session prints RX bytes in follow mode, and
+interaction goes through `send`, `ctl` and the control API.
+
+The launcher is a separate binary. `internal/launchui` renders the form with
+tview/tcell, builds the client's argv in `internal/launcher`, and then replaces
+itself with the client (`syscall.Exec` on POSIX, a waited child on Windows).
+`ttypal` itself links no UI toolkit, so its startup never pays for terminal
+setup.
+
+A tview form must keep at least one enabled item: `Form.Focus` recurses through
+an all-disabled form until the goroutine stack overflows, which kills the
+process before tcell can restore the terminal. Inactive pages therefore stay
+editable and only their title says that they do not apply to the current mode;
+only the bridge detail fields are disabled, and their checkbox always stays
+enabled. SIGTERM/SIGHUP/SIGINT are turned into a clean `Application.Stop` so
+kills from outside still restore the screen.
+
+## Headless sessions
+
+`internal/app/headless.go` re-executes the binary with
+`TTYPAL_HEADLESS_CHILD=1`, detaches it (`setsid` on POSIX,
+`DETACHED_PROCESS` on Windows) and redirects stdin/stdout to the null device.
+The child writes its PID, port, socket and log path to a status file once the
+port is open, so the parent can fail fast on a busy port and return only after
+the session is usable. Diagnostics go to `headless-<session>.log`.
+
+`internal/app/list.go` probes every discovery file's control endpoint, so
+`ttypal ls` shows only sessions that answer; `--all` includes stale files and
+`--prune` removes them. `internal/app/stop.go` signals the PID from the session
+file and waits for the endpoint and metadata to disappear.
 
 ## Test board
 

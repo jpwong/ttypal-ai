@@ -1,5 +1,5 @@
 // Package session is the local serial hub: it owns the history ring, fans RX
-// bytes out to local consumers (TUI, tail, scripts), writes the local log and
+// bytes out to local consumers (raw console, tail, scripts), writes the local log and
 // can feed an optional bridge publisher.
 //
 // Data may come from a local serial port (pump) or, later, from a remote
@@ -141,7 +141,7 @@ func (s *Session) deviceUpdates() <-chan struct{} {
 	return s.dev.Updates()
 }
 
-// Write sends TX bytes to the underlying device. All writers (local TUI, API,
+// Write sends TX bytes to the underlying device. All writers (raw console, API,
 // remote clients) are serialized here.
 func (s *Session) Write(p []byte) error {
 	if s.dev == nil {

@@ -98,17 +98,25 @@ func Lookup(session, profile string) (string, error) {
 // LookupInfo is Lookup but returns the whole session record, including the
 // token needed by the loopback TCP endpoint.
 func LookupInfo(session, profile string) (SessionInfo, error) {
+	_, info, err := Locate(session, profile)
+	return info, err
+}
+
+// Locate resolves a session by name or board profile and returns both the
+// resolved name and its record. With neither argument, exactly one live session
+// file must exist.
+func Locate(session, profile string) (string, SessionInfo, error) {
 	if session != "" {
 		info, ok := LoadSession(session)
 		if !ok {
-			return SessionInfo{}, fmt.Errorf("session %q not found", session)
+			return "", SessionInfo{}, fmt.Errorf("session %q not found", session)
 		}
-		return info, nil
+		return session, info, nil
 	}
 
 	entries, err := os.ReadDir(Dir())
 	if err != nil {
-		return SessionInfo{}, fmt.Errorf("api: read %s: %w", Dir(), err)
+		return "", SessionInfo{}, fmt.Errorf("api: read %s: %w", Dir(), err)
 	}
 	type match struct {
 		name string
@@ -134,18 +142,38 @@ func LookupInfo(session, profile string) (SessionInfo, error) {
 	switch len(matches) {
 	case 0:
 		if profile != "" {
-			return SessionInfo{}, fmt.Errorf("no session for profile %q", profile)
+			return "", SessionInfo{}, fmt.Errorf("no session for profile %q", profile)
 		}
-		return SessionInfo{}, fmt.Errorf("no active ttypal session")
+		return "", SessionInfo{}, fmt.Errorf("no active ttypal session")
 	case 1:
-		return matches[0].info, nil
+		return matches[0].name, matches[0].info, nil
 	default:
 		names := make([]string, 0, len(matches))
 		for _, m := range matches {
 			names = append(names, m.name)
 		}
-		return SessionInfo{}, fmt.Errorf("multiple sessions (%s), use -S to choose", strings.Join(names, ", "))
+		return "", SessionInfo{}, fmt.Errorf("multiple sessions (%s), use -S to choose", strings.Join(names, ", "))
 	}
+}
+
+// LiveSession reports whether the named session's API still answers. A
+// discovery file left behind by a crashed process is not live.
+func LiveSession(name string) (SessionInfo, bool) {
+	info, ok := LoadSession(name)
+	if !ok {
+		return SessionInfo{}, false
+	}
+	resp, err := NewClientWithToken(info.Socket, info.Token, 300*time.Millisecond).
+		Request(map[string]any{"cmd": "status"})
+	if err != nil || resp["status"] != "ok" {
+		return info, false
+	}
+	if data, ok := resp["data"].(map[string]any); ok {
+		if port, ok := data["port"].(string); ok && port != "" {
+			info.Port = port
+		}
+	}
+	return info, true
 }
 
 // LoadSession reads one session metadata file. Files that are not regular,

@@ -171,7 +171,7 @@ func (s *Source) Run(ctx context.Context) error {
 			return err
 		}
 		s.log.Warn("remote session ended", "err", err, "retry_in", backoff)
-		// Make the outage visible in the log/TUI instead of leaving a stale view.
+		// Make the outage visible in the log/console instead of leaving a stale view.
 		s.writeMarker("\r\n[ttypal] remote disconnected; reconnecting\r\n")
 		if !sleep(ctx, jitter(backoff)) {
 			return ctx.Err()

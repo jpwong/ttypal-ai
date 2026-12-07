@@ -597,3 +597,22 @@ func TestExpectSendAndExpectSendWait(t *testing.T) {
 		t.Fatalf("written = %q, want a trailing secret\\r\\n", got)
 	}
 }
+
+func TestLiveSession(t *testing.T) {
+	srv, _, _ := startAPI(t)
+	base := filepath.Base(srv.SocketPath())
+	name := strings.TrimSuffix(strings.TrimPrefix(base, "ttypal-"), ".sock")
+
+	info, live := LiveSession(name)
+	if !live {
+		t.Fatalf("session %q should be live", name)
+	}
+	if info.PID != os.Getpid() {
+		t.Fatalf("pid = %d, want %d", info.PID, os.Getpid())
+	}
+
+	srv.Close()
+	if _, live := LiveSession(name); live {
+		t.Fatal("closed session must not be live")
+	}
+}

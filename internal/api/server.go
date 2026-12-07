@@ -1,5 +1,5 @@
 // Package api implements the local JSON-over-socket control interface used by
-// the TUI, AI agents and scripts: one JSON request line, one JSON response
+// the raw console, AI agents and scripts: one JSON request line, one JSON response
 // line.
 package api
 

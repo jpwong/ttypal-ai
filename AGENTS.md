@@ -2,7 +2,7 @@
 
 Serial console tool for humans and AI agents. One Go binary (`ttypal`) covers
 local serial sessions, a JSON control API, remote serial (bridge / relay /
-attach) and a clickable launcher.
+attach) and a mouse-driven launcher (`ttypal-launcher`).
 
 ## Development
 
@@ -30,7 +30,10 @@ The test packages mirror the code:
 - `internal/logging` — timestamps, rotation, raw mode, concurrent writes
 - `internal/session` / `internal/ringbuf` / `internal/pump` — history and fan-out
 - `internal/api` — control protocol, prompt matching, token checks
-- `internal/app` — TUI keys, launch flow, control CLI
+- `internal/app` — raw console, control CLI, headless hand-off
+- `internal/launchui` — tview launcher UI (separate binary, no CLI dependency)
+- `internal/launcher` — persisted launcher settings and argv builder
+- `internal/sessions` — session discovery, liveness probing and stop
 - `internal/bridge` / `internal/relay` / `internal/remote` / `internal/link` — remote path
 
 ## Release workflow
@@ -54,8 +57,8 @@ there is no version file to bump.
 Conventional Commits: `type(scope): subject`
 
 - **type**: feat, fix, refactor, docs, style, perf, test, chore, ci
-- **scope**: serial, config, socket, cli, logging, session, api, tui, launcher,
-  remote, relay, bridge, docs
+- **scope**: serial, config, socket, cli, logging, session, api, console,
+  launcher, remote, relay, bridge, docs
 
 ### Documentation maintenance
 
@@ -73,7 +76,7 @@ implementation only.
 ## Documentation index
 
 - [docs/architecture.md](docs/architecture.md) — package layout and design decisions
-- [docs/manual.md](docs/manual.md) — user manual (install, sessions, TUI, API, remote)
+- [docs/manual.md](docs/manual.md) — user manual (install, sessions, raw console, API, remote)
 - [docs/remote-serial-design.md](docs/remote-serial-design.md) — relay/bridge/attach design
 - [docs/linux.md](docs/linux.md), [docs/macos.md](docs/macos.md), [docs/windows-wsl.md](docs/windows-wsl.md) — platform setup
 - [docs/test-cases.md](docs/test-cases.md) — automated test inventory

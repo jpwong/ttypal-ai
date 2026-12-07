@@ -9,7 +9,7 @@ ttypal runs natively on Linux and is the primary development platform.
 version=0.10.0
 curl -LO "https://github.com/jpwong/ttypal-ai/releases/download/v${version}/ttypal_${version}_linux_amd64.tar.gz"
 tar xzf "ttypal_${version}_linux_amd64.tar.gz"
-sudo install -m 0755 ttypal /usr/local/bin/
+sudo install -m 0755 ttypal ttypal-launcher /usr/local/bin/
 sha256sum -c checksums.txt --ignore-missing
 ```
 
@@ -75,14 +75,11 @@ sudo udevadm trigger
 ## Use
 
 ```bash
-# Interactive TUI
+# Raw console (default in a terminal; Ctrl-] quits)
 ttypal client --port /dev/ttyUSB0 --baud 115200
 
-# Raw console (Ctrl-] quits)
-ttypal client --port /dev/ttyUSB0 --baud 115200 --raw
-
-# Script-friendly follow mode, leaves the session and API running
-ttypal client --port /dev/ttyUSB0 --baud 115200 --no-tui --follow &
+# Detached background session (returns immediately)
+ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --headless
 
 # Send and wait for a prompt
 ttypal send -S _dev_ttyUSB0 --wait --prompt '# ' 'uname -a'

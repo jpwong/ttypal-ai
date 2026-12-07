@@ -28,6 +28,24 @@ builds:
       - amd64
       - arm64
 
+  - id: ttypal-launcher
+    main: ./cmd/ttypal-launcher
+    binary: ttypal-launcher
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/jpwong/ttypal-ai/internal/version.Version={{ .Version }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
 archives:
   - id: default
     formats:
@@ -66,6 +84,7 @@ nfpms:
     bindir: /usr/bin
     builds:
       - ttypal
+      - ttypal-launcher
     contents:
       - src: relay.toml.example
         dst: /etc/ttypal/relay.toml.example

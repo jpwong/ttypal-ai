@@ -61,7 +61,7 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board
 | L04 | tail 跨轮转 | 轮转发生时保持 `ttypal tail -S board --last 4096 --follow` | 不中断，继续输出新文件 |
 | L05 | 权限 | `stat -c '%a' client-board.log` | `600` |
 | L06 | 重启追加 | 停止后重启同一 session | 上一行未结束时先换行，不粘连时间戳 |
-| L07 | 并发 | TUI + tail + send 同时运行 | 日志行不交错、不丢字 |
+| L07 | 并发 | raw console + tail + send 同时运行 | 日志行不交错、不丢字 |
 | L08 | 自定义目录 | `--log-dir /tmp/ttypal-logs` | 日志写入该目录 |
 
 ## session / 控制 API
@@ -76,30 +76,55 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board
 | A06 | session 文件权限 | 同上查看 `.session` | `600` |
 | A07 | 两个 session | 不同串口/端口启动两个 session | 互不干扰，`-S` 各自可用 |
 | A08 | 旧实例退出 | 同名 session 重启后关闭旧实例 | 新 socket 不被删除 |
+| A09 | 会话名冲突 | 先在 ttyUSB1 启动 `--session ps25`，再在 ttyUSB3 用同名启动 | 第二次 exit 1，提示已有 pid/端口；`ttypal ls` 仍只有 ttyUSB1 |
 
-## TUI
+## raw console
 
 | # | 测试点 | 操作 | 预期 |
 |---|---|---|---|
-| T01 | 默认日志焦点 | 直接输入 `ls` + Enter | 按键直达板子，回显出现在日志 |
-| T02 | 切换焦点 | `Ctrl-G` | 状态栏显示 edit，输入在本地编辑 |
-| T03 | 编辑发送 | edit 焦点输入 `uname -a` + Enter | 命令发送，焦点行为正确 |
-| T04 | Tab | 日志焦点按 Tab | 板子收到 Tab（补全） |
-| T05 | 鼠标点击 | 点击日志区/输入行 | 焦点正确切换 |
-| T06 | 工具栏 | 点击 Bridge/Share/Focus/Clear/Quit | 对应动作生效 |
-| T07 | 滚动 | PgUp/PgDn/滚轮，End | 可回看并回到实时 |
-| T08 | 退出 | `Ctrl-]` / `Alt-Q` / 工具栏 Quit | 正常退出 |
-| T09 | 诊断隔离 | 观察屏幕 | 不出现日志/诊断文字 |
+| T01 | 默认进入直通 | `ttypal client --port ... --baud ...` 后直接输入 `ls` + Enter | 按键直达板子，输出原样显示 |
+| T02 | 裸终端 | 在板端执行 `stty raw -echo` 后按方向键 | 序列原样到达，无本地行编辑 |
+| T03 | 全屏程序 | 板端执行 `stty rows 30 cols 100`，再运行 `vi` | 界面、光标、状态行正常 |
+| T04 | Tab/补全 | 按 Tab | 板子收到 Tab，补全生效 |
+| T05 | Ctrl-C | 按 Ctrl-C | 板子的前台进程收到信号，ttypal 不退出 |
+| T06 | 退出 | 按 `Ctrl-]` | 本地终端恢复 cooked 模式并退出 |
+| T07 | 裸字节 | 板端 `cat /dev/urandom` 后 Ctrl-] | 终端可能被污染，`reset` 可恢复 |
+| T08 | 管道输出 | `ttypal client ... | cat`（stdout 非终端） | 只打印 RX，键盘不发送 |
+| T09 | 宽窄不匹配 | 本地 80x24，板端仍为 70x136 时运行 `vi` | 显示超出窗口；执行 `stty rows 24 cols 80` 后正常 |
+
+## headless / 会话管理
+
+| # | 测试点 | 操作 | 预期 |
+|---|---|---|---|
+| H01 | 后台启动 | `ttypal client ... --session board --headless` | 命令立即返回，打印 session/pid/port/socket/log |
+| H02 | 脱离终端 | headless 启动后关闭终端 | 会话仍存活，`ttypal ls` 可见 |
+| H03 | 端口占用 | 端口被占用时 `--headless` | 约 5 秒后 exit 1，提示端口未打开，不留下会话文件 |
+| H04 | 列出会话 | 同时开一个前台 raw 和一个 headless，执行 `ttypal ls` | 两条都显示为 live |
+| H05 | JSON | `ttypal ls --json` | 合法 JSON 数组，live 字段正确 |
+| H06 | 陈旧文件 | `kill -9` 一个 headless 进程后 `ttypal ls` / `--all` | 默认不显示；`--all` 标记 stale |
+| H07 | 清理陈旧文件 | `ttypal ls --prune` | stale 的 `.session`/`.sock` 被删除 |
+| H08 | 停止会话 | `ttypal stop -S board` | 进程退出，`ttypal ls` 不再显示 |
+| H09 | 停止超时 | 进程忽略 SIGTERM 时 `ttypal stop --timeout 2s` | exit 1 并提示未退出 |
 
 ## launcher
 
 | # | 测试点 | 操作 | 预期 |
 |---|---|---|---|
-| U01 | 打开表单 | `ttypal launch` | 显示端口/波特率/session 字段 |
-| U02 | 选择端口 | 方向键切换 | 端口和 VID/PID 正确 |
-| U03 | 启动 TUI | 激活“启动” | 同窗口切到 TUI |
-| U04 | 设置持久化 | 修改后退出再打开 | 设置保留 |
-| U05 | bridge 字段 | 打开 bridge 开关 | relay/device/token/CA 字段显示 |
+| U01 | 打开表单 | `ttypal launch` | 5 个配置页、说明面板、会话列表和按钮行显示正常 |
+| U02 | 选择端口 | 方向键/鼠标切换 | 端口和 VID/PID 正确 |
+| U03 | 前台启动 | 启动方式=前台直通，F5 | 表单退出，同窗口进入 raw console |
+| U04 | 后台启动 | 启动方式=后台会话，F5 | 立即返回，`ttypal ls` 能看到会话 |
+| U05 | 设置持久化 | 修改后退出再打开 | 设置保留 |
+| U06 | bridge 字段 | 打开 bridge 开关 | relay/device/token/CA/share 可编辑 |
+| U07 | 远程字段 | 连接类型=远程设备 | 本地串口字段禁用，attach 字段启用 |
+| U08 | 会话列表 | 开一个前台和一个 headless 会话 | 两条都显示，2 秒内刷新 |
+| U09 | 停止会话 | 点选一行后 F9，确认 | 会话退出，列表刷新 |
+| U10 | 鼠标 | 点击导航、字段、按钮 | 操作与键盘一致 |
+| U11 | 小终端 | 80x24 下打开 | 主要字段和按钮仍可操作 |
+| U12 | 不适用页 | client 模式点进“远程连接”页，Enter 后连续 Tab | 不崩溃，页面标题提示“此页不生效” |
+| U13 | 外部信号 | 运行中 `kill <pid>`（SIGTERM） | 进程退出，终端恢复（`stty -a` 正常、鼠标上报关闭） |
+| U14 | 命令面板常显 | 修改任意参数 | 底部“当前命令”在 2 秒内更新，切页后立即更新 |
+| U15 | 复制命令 | 按 F7 | 剪贴板收到完整命令（含 export）；无工具时尝试 OSC 52 |
 
 ## 远程串口
 

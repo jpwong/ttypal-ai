@@ -11,8 +11,6 @@ import (
 	"strings"
 	"syscall"
 
-	"golang.org/x/term"
-
 	"github.com/jpwong/ttypal-ai/internal/api"
 	"github.com/jpwong/ttypal-ai/internal/bridge"
 	"github.com/jpwong/ttypal-ai/internal/link"
@@ -25,7 +23,7 @@ import (
 )
 
 // RunAttach implements `ttypal attach`: a remote device as a normal session
-// (TUI, raw console, follow mode and local API).
+// (raw console, follow mode and local API).
 func RunAttach(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ttypal attach", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -37,10 +35,8 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		insecure = fs.Bool("insecure", false, "skip relay certificate verification (testing only)")
 		mode     = fs.String("mode", "rw", "attach mode: rw or ro")
 		lastN    = fs.Uint64("last-n", 1<<20, "replay this many history bytes on first attach")
-		raw      = fs.Bool("raw", false, "raw console: stdin -> remote TX, Ctrl-] quits")
-		tuiFlag  = fs.Bool("tui", false, "force the full-screen TUI")
-		noTUI    = fs.Bool("no-tui", false, "disable the TUI and use plain follow mode")
-		follow   = fs.Bool("follow", true, "print remote output")
+		raw      = fs.Bool("raw", false, "force the raw console (default when stdin and stdout are terminals)")
+		headless = fs.Bool("headless", false, "detach and keep the attachment running in the background (ttypal stop ends it)")
 		duration = fs.Duration("duration", 0, "exit after this duration (0=until Ctrl-C)")
 
 		sessionName = fs.String("session", "", "session name for discovery (default: device)")
@@ -72,15 +68,16 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	if sessionLabel == "" {
 		sessionLabel = sanitizeName(strings.ReplaceAll(*device, "/", "_"))
 	}
-
-	useTUI := decideTUI(*tuiFlag, *noTUI, *raw)
-	if useTUI && !term.IsTerminal(int(os.Stdout.Fd())) {
-		fmt.Fprintln(stderr, "ttypal attach: --tui requires a terminal")
+	if info, live := api.LiveSession(sessionLabel); live && info.PID != os.Getpid() {
+		fmt.Fprintf(stderr, "ttypal attach: session %q is already running (pid %d, device %s); choose another --session\n",
+			sessionLabel, info.PID, info.Port)
 		return 1
 	}
-	if !useTUI {
-		hintRaw(*raw, stderr)
+	if *headless && !headlessChild() {
+		return startHeadless("attach", args, sessionLabel, *logDir, stdout, stderr)
 	}
+
+	useRaw := *raw || (!*headless && interactiveTTY())
 
 	dial, err := link.NewTLSDialer(link.TLSConfig{
 		URL:      *relayURL,
@@ -110,17 +107,7 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	}
 	defer logFile.Close()
 
-	logWriter := io.Writer(stderr)
-	if useTUI {
-		debugPath := strings.TrimSuffix(logPath, ".log") + ".debug.log"
-		if f, derr := os.OpenFile(debugPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); derr == nil {
-			defer f.Close()
-			logWriter = f
-		} else {
-			logWriter = io.Discard
-		}
-	}
-	logger := newLogger("info", logWriter)
+	logger := newLogger("info", stderr)
 
 	bootID := bridge.NewBootID()
 	ring := ringbuf.New(8<<20, bootID)
@@ -167,6 +154,8 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	pub.Disable()
 	defer pub.Close()
 
+	var socketPath string
+	apiReady := false
 	if !*noAPI {
 		backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
 		srv := api.New(backend, sessionLabel, *profileName, src.PortName(), 0, logger)
@@ -174,7 +163,9 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 			logger.Warn("control api disabled", "err", err)
 		} else {
 			defer srv.Close()
-			logger.Info("control api ready", "socket", srv.SocketPath())
+			socketPath = srv.SocketPath()
+			apiReady = true
+			logger.Info("control api ready", "socket", socketPath)
 		}
 	}
 
@@ -184,38 +175,6 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	// landed before the API finished starting, and Subscribe(0) would skip it.
 	sub := sess.SubscribeFrom(0)
 	defer sess.Unsubscribe(sub)
-
-	if useTUI {
-		m := newTUIModel(sess, pub, sub, "remote:"+*device, 0)
-		if err := runTUI(m); err != nil {
-			fmt.Fprintf(stderr, "ttypal attach: tui: %v\n", err)
-			return 1
-		}
-		select {
-		case err := <-fatalCh:
-			fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
-			return 1
-		default:
-		}
-		return 0
-	}
-
-	if *raw {
-		restore := makeRaw(stderr)
-		defer restore()
-		startRawInput(sess, cancel, logger)
-	}
-
-	if !*follow && !*raw {
-		<-ctx.Done()
-		select {
-		case err := <-fatalCh:
-			fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
-			return 1
-		default:
-		}
-		return 0
-	}
 
 	// A fatal attach error cancels the context and closes the session, so both
 	// channels become ready: every exit path has to report it.
@@ -227,6 +186,32 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		default:
 			return 0
 		}
+	}
+
+	if *headless {
+		if !*noAPI && !apiReady {
+			writeHeadlessStatus(headlessStatus{
+				OK:      false,
+				Session: sessionLabel,
+				Error:   "control api did not start; see the daemon log",
+				Log:     logPath,
+			})
+			return 1
+		}
+		writeHeadlessStatus(headlessStatus{
+			OK:      true,
+			Session: sessionLabel,
+			Port:    src.PortName(),
+			Socket:  socketPath,
+			Log:     logPath,
+		})
+		<-ctx.Done()
+		return fatalExit()
+	}
+
+	if useRaw {
+		runRawConsole(ctx, cancel, sess, sub, stdout, stderr, logger)
+		return fatalExit()
 	}
 
 	for {

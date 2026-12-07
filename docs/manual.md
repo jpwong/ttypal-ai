@@ -3,14 +3,16 @@
 `ttypal` is one binary with a small set of subcommands:
 
 ```text
-ttypal client [flags]   local serial session (TUI, raw, follow, log, bridge)
+ttypal client [flags]   local serial session (raw console, headless, log, bridge)
 ttypal attach [flags]   remote device through a relay
 ttypal bridge [flags]   expose a local serial port through a relay
 ttypal relay [flags]    run the relay (Linux)
-ttypal launch [flags]   launcher form that becomes the client TUI
+ttypal launch [flags]   launcher form that hands the window to the raw console
 ttypal send [flags] CMD send a command to a running session
 ttypal tail [flags]     follow a running session's log
 ttypal status [flags]   show session and bridge status
+ttypal ls [flags]       list every live session (foreground and headless)
+ttypal stop [flags]     stop a running session
 ttypal ctl [flags] ...  control bridge/share on a running session
 ttypal version          print the version
 ```
@@ -24,7 +26,7 @@ ttypal version          print the version
 version=0.10.0
 curl -LO "https://github.com/jpwong/ttypal-ai/releases/download/v${version}/ttypal_${version}_linux_amd64.tar.gz"
 tar xzf "ttypal_${version}_linux_amd64.tar.gz"
-sudo install -m 0755 ttypal /usr/local/bin/
+sudo install -m 0755 ttypal ttypal-launcher /usr/local/bin/
 
 # Go toolchain
 go install github.com/jpwong/ttypal-ai/cmd/ttypal@latest
@@ -49,8 +51,13 @@ sanitized port or device id:
 | `tester-01/sv15` | `tester-01_sv15` |
 
 Choose a name explicitly with `--session`. One process owns a port; a second
-client on the same port retries the open in the background, so check for an
-existing session first.
+foreground client on the same port retries the open in the background, so check
+`ttypal ls` first. `--headless` fails fast instead of retrying.
+
+Session names are the discovery key, so they must be unique among live sessions.
+Starting another client or attach with a name that already answers is refused
+with the existing PID and port; pass a different `--session`. A discovery file
+left behind by a crashed process does not block the name.
 
 Discovery files live in `$XDG_RUNTIME_DIR` (or `/tmp` on POSIX) and `%TEMP%` on
 Windows:
@@ -62,14 +69,11 @@ ls -l "${XDG_RUNTIME_DIR:-/tmp}"/ttypal-*.session
 ## Client
 
 ```bash
-# TUI (default in a terminal)
+# Raw console (default in a terminal): stdin -> serial, Ctrl-] quits
 ttypal client --port /dev/ttyUSB0 --baud 115200
 
-# Raw console: stdin -> serial, Ctrl-] quits
-ttypal client --port /dev/ttyUSB0 --raw
-
-# Script-friendly follow mode
-ttypal client --port /dev/ttyUSB0 --no-tui --follow
+# Detached background session; returns after the port is open
+ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --headless
 
 # Auto-select by USB id
 ttypal client --port auto --vid 0403 --pid 6010
@@ -84,30 +88,65 @@ Useful flags:
 | `--vid`, `--pid`, `--serial` | USB filters for auto selection |
 | `--session`, `-S` | session name |
 | `--last-n` | replay this many history bytes on start |
-| `--raw` | raw console mode |
-| `--tui`, `--no-tui` | force or disable the TUI |
-| `--follow` | print RX bytes to stdout (default true) |
-| `--duration` | exit after a duration |
+| `--raw` | force the raw console even when the terminal check fails |
+| `--headless` | detach and keep the session running in the background |
+| `--duration` | exit after a duration (also applies to the headless child) |
 | `--no-api` | disable the control socket |
 | `--share` | `rw` or `ro` for remote sharing |
 | `--bridge*` | publish this session to a relay |
 
-### TUI keys
+### Raw console
+
+When stdin and stdout are terminals, `ttypal client` becomes a transparent
+console: RX bytes are written to stdout unchanged and stdin bytes go to the
+serial port. Nothing is parsed, stripped or re-flowed, so colours, cursor
+addressing and full-screen programs (`vi`, `top`, `htop`, `dialog`) work.
 
 | Input | Action |
 |---|---|
-| mouse | click log/input to focus, click toolbar, wheel scrolls |
-| `Ctrl-G` | toggle log/edit focus |
-| `Alt-B` / `F2` | toggle the bridge |
-| `Alt-S` / `F3` | toggle share `rw`/`ro` |
-| `Alt-Q` / `F10` / `Ctrl-]` | quit |
-| `PgUp` / `PgDn` | scroll; `End` returns to live |
-| log focus | all other keys (`Tab`, arrows, `Ctrl-C`, ...) go to the device |
-| edit focus | `Enter` sends; `Backspace`/history are local |
+| any key | sent to the device |
+| `Ctrl-]` | leave the console (this byte is consumed, not sent) |
 
-The toolbar is `[Bridge ...] [Share ...] [Focus log|edit] [Clear] [Quit]`.
-Diagnostics never appear on screen; they go to
-`client-<session>.debug.log`.
+The terminal is put into raw mode while the console runs, so line editing is
+done by the device's shell, not locally. Window size is not negotiated with the
+device: a full-screen program uses the size that the board's console reports.
+If it differs from your terminal, set it once on the board:
+
+```bash
+stty rows 30 cols 100
+```
+
+Without a terminal (pipes), the session only prints RX bytes; use `ttypal send`,
+`ttypal ctl` and the control API to interact.
+
+### Headless sessions
+
+`--headless` re-executes the binary in a new session (`setsid` on POSIX,
+`DETACHED_PROCESS` on Windows), redirects stdin/stdout to the null device and
+waits until the port is open and the control API answers before returning:
+
+```text
+session=board pid=4242 port=/dev/ttyUSB0 socket=... log=... daemon_log=...
+```
+
+The process survives closing the terminal. The parent fails with a clear message
+when the port is busy or missing instead of leaving a retry loop behind.
+Diagnostics from the child go to `headless-<session>.log` in the log directory.
+
+### Listing and stopping sessions
+
+```bash
+ttypal ls            # live sessions only
+ttypal ls --all      # include stale discovery files
+ttypal ls --prune    # delete stale files
+ttypal ls --json     # machine-readable
+ttypal stop -S board
+```
+
+`ls` probes each session's control endpoint, so a session is `live` only when its
+API answers. It lists foreground raw consoles and detached headless sessions the
+same way. `stop` sends SIGTERM (`TerminateProcess` on Windows) and waits for the
+session to disappear; `--timeout` controls that wait.
 
 ## Logging
 
@@ -233,13 +272,14 @@ ttypal client --port COM5 --bridge \
 ttypal attach --relay tls://relay.example:7443 \
   --device tester-01/sv15 --token "$TTYPAL_REMOTE_TOKEN" --mode rw
 
-ttypal attach ... --raw        # stdin -> remote TX, Ctrl-] quits
-ttypal attach ... --no-tui     # script-friendly follow mode
+ttypal attach ... --raw        # force the raw console, Ctrl-] quits
+ttypal attach ... --headless   # detached background attachment
 ttypal attach ... --last-n 1048576
 ```
 
-`--token` falls back to `$TTYPAL_REMOTE_TOKEN`. A terminal opens the same TUI as
-a local session, and the local control API works exactly as for a local port:
+`--token` falls back to `$TTYPAL_REMOTE_TOKEN`. In a terminal the attachment
+uses the same raw console as a local session, and the local control API works
+exactly as for a local port:
 
 ```bash
 ttypal send -S tester-01_sv15 --wait --prompt '# ' 'uname -a'
@@ -250,7 +290,7 @@ ttypal tail -S tester-01_sv15
 Reconnects resume with `from_seq` and a `boot_id` check. `--mode ro` refuses TX
 locally and at the relay; a revoked write lease downgrades the session to
 read-only with a visible marker. Gap, serial-status and relay-error markers are
-written to the session log and TUI.
+written to the session log and the raw console.
 
 ## Relay (Linux)
 
@@ -279,23 +319,79 @@ without invalidating the CA pinned by bridges and clients.
 
 ## Launcher
 
-`ttypal launch` opens the settings form and then switches the same window to the
-client TUI:
+The launcher is a separate binary, `ttypal-launcher`, so the `ttypal` CLI never
+links a UI toolkit. `ttypal launch` simply hands over to it:
 
 ```bash
-ttypal launch
+ttypal launch          # or run ttypal-launcher directly
 ```
 
-It shows port (with VID/PID), baud, session name and optional bridge settings.
-Settings persist in `%APPDATA%\ttypal\launcher.json`; the file is written with
-mode `0600`, which Windows ignores, so the stored device token is only as
-protected as the user profile. Prefer `TTYPAL_BRIDGE_TOKEN` for the bridge.
+It opens a mouse-driven configuration screen. The left column selects a page,
+the right side shows the fields for that page, the panel below lists live
+sessions, and the bottom always shows the command that will be run, followed by
+the status line and the action buttons.
 
-Keys: arrow keys or `Tab` move, `←/→` change selects, typing edits,
-`Space`/`Enter` toggles or activates, `Ctrl-C` quits. Mouse clicks focus fields
-and press buttons.
+| Page | What it configures |
+|---|---|
+| 启动方式 | 前台直通 / 后台会话, duration, control API |
+| 本地串口 | port, manual port, baud, VID/PID/serial auto-selection |
+| 远程连接 | attach relay, device, token, CA, rw/ro |
+| 会话与日志 | session name, profile, log dir, rotation, retention, timestamps, replay |
+| Bridge 发布 | publish the port to a relay: relay, device, token, CA, share rw/ro |
 
-`cmd/ttypal-launcher` is the standalone entry point for a desktop shortcut.
+Every page has a **说明** panel that explains the modes in plain language, so a
+new user can tell the difference between a foreground raw console and a
+headless background session before starting anything.
+
+### Keys and mouse
+
+| Input | Action |
+|---|---|
+| `↑` / `↓` | choose a configuration page |
+| `Enter` | enter the page's form (or activate a field/button) |
+| `Esc` | return from the form to the page list |
+| `Tab` / `Shift-Tab` | move between fields inside a form |
+| `F5` | start with the current settings |
+| `F6` | focus the running-session list |
+| `F7` | copy the command preview |
+| `F9` | stop the selected session (asks for confirmation) |
+| `F10` | quit without starting |
+| mouse | click pages, fields, dropdowns, buttons and session rows |
+
+The session list is refreshed every two seconds. It shows every live session,
+foreground or headless, with name, port, baud, PID, start time and state. Select
+a row and press `F9` (or click 停止选中) to stop it.
+
+### Current command
+
+The panel titled 当前命令 (above the status line) always shows the shell command
+assembled from the current form, one `export` line per token plus the
+`ttypal client` / `ttypal attach` invocation. It refreshes after a page switch,
+when leaving a form and every two seconds, so it tracks edits without a separate
+page.
+
+`F7` copies the complete command (including the `export` lines) through
+`wl-copy`, `xclip`, `xsel`, `pbcopy` or `clip`, falling back to the OSC 52
+terminal clipboard. Long commands wrap; click the panel and scroll if the
+visible rows are not enough, and F7 always copies the full text. Tokens are
+included, so a pasted command is immediately reusable but will land in the
+shell history.
+
+### Starting
+
+`启动 (F5)` uses the 启动方式 dropdown: `前台直通` starts the raw console,
+`后台会话` starts a detached `--headless` session and returns. `后台启动`
+forces the second mode regardless of the dropdown.
+
+On POSIX the launcher replaces itself with `ttypal client` / `ttypal attach`, so
+`Ctrl-]` returns to the shell exactly as if the client had been started by hand.
+On Windows it waits for the client and returns its exit code. Settings and
+tokens persist in `%APPDATA%\ttypal\launcher.json` (`~/.config/ttypal` on
+POSIX), mode `0600`; prefer `TTYPAL_BRIDGE_TOKEN` / `TTYPAL_REMOTE_TOKEN` when
+the token must not sit on disk.
+
+If `ttypal-launcher` is not installed next to `ttypal`, `ttypal launch` reports
+it and suggests running `ttypal-launcher` directly.
 
 ## serialprobe
 
@@ -335,7 +431,17 @@ go run ./cmd/serialprobe --port COM5 --duration 15s --idle-timeout 2s \
 - `not_found`: the device id is not in the relay token file (typo).
 - `busy`: another client holds the device lease.
 
-### TUI screen is corrupted by binary output
+### Binary output corrupts the terminal
 
-Use `--raw` only when you trust the stream; arbitrary binary output can still
-change terminal state. Prefer `--no-tui --follow` for scripted capture.
+The raw console is transparent: arbitrary bytes reach the terminal and can
+change its state. Use `--headless` plus `ttypal tail` for scripted capture, and `reset` to
+recover a terminal that a device left in a strange mode.
+
+### A full-screen program draws outside the window
+
+The device's console keeps its own size. Set it once on the board so it matches
+your terminal:
+
+```bash
+stty rows 30 cols 100
+```

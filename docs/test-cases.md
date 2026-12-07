@@ -50,7 +50,7 @@ RX 历史环和回放区间计算。
 | `TestLogWriterReceivesRawBytes` | 日志写入器收到原始 RX 字节 |
 | `TestLogGetsGapMarkerOnRingOverflow` | 日志中出现 `[ttypal] gap` 标记 |
 | `TestReplayIsQueuedBeforeAnyLiveEvent` | 回放事件先于实时事件 |
-| `TestUpdatesFanOutWakesBothConsumers` | TUI 和 bridge 都被唤醒 |
+| `TestUpdatesFanOutWakesBothConsumers` | raw console 和 bridge 都被唤醒 |
 | `TestRunFlushesTailOnShutdown` | 退出前不丢尾部数据 |
 
 ## internal/protocol
@@ -100,6 +100,7 @@ RX 历史环和回放区间计算。
 | `TestClosingAnOlderSessionKeepsTheNewerSocket` | 旧实例退出不删除新 socket |
 | `TestBridgeAndShareControls` | bridge/share 运行时控制 |
 | `TestLogAndUnknown` | log 命令与未知命令错误码 |
+| `TestLiveSession` | 只把 API 有响应的会话视为 live；关闭后不再 live |
 
 ## internal/link
 
@@ -181,34 +182,29 @@ bridge/relay 配置。
 
 ## internal/app
 
-TUI 键位、控制 CLI、launcher 流程。
+控制 CLI 参数兼容。
 
 | 用例 | 说明 |
 |---|---|
-| `TestCtrlGTogglesFocus` | Ctrl-G 切换日志/输入焦点 |
-| `TestMouseFocusButton` | 鼠标点击按钮 |
-| `TestClickLogAreaFocusesLog` / `TestClickInputLineSwitchesToEdit` | 点击区域切换焦点 |
-| `TestLogFocusSendsKeysDirectly` | 日志焦点下按键直达设备 |
-| `TestEditTabDoesNotSend` | 编辑焦点下 Tab 不发送 |
-| `TestFeedHandlesCRLFAndANSI` | CRLF 和 ANSI 序列渲染 |
-| `TestFeedHandlesBackspaceAndCR` | 退格和回车渲染 |
-| `TestFeedHoldsIncompleteUTF8` | 不完整 UTF-8 暂存 |
-| `TestInvalidUTF8DoesNotFreezeTheView` | 非法 UTF-8 不冻结界面 |
-| `TestSplitAnsiSequenceIsStripped` | 跨块 ANSI 序列被剥离 |
-| `TestScrollClamped` | 滚动范围限制 |
-| `TestToolbarHitTestingUsesDisplayWidth` | 工具栏点击按显示宽度计算 |
 | `TestReorderCtlArgs` / `TestReorderCtlEqualsForm` | ctl 子命令参数顺序兼容 |
+
+## internal/launchui
+
+当前命令面板的 shell 转义。
+
+| 用例 | 说明 |
+|---|---|
+| `TestShellQuote` | POSIX 单引号转义、空格、单引号、URL |
+| `TestWindowsQuote` | Windows 空格和引号 |
 
 ## internal/launcher
 
-启动器表单。
+启动器设置与命令组装（无 UI 依赖）。
 
 | 用例 | 说明 |
 |---|---|
-| `TestBridgeFieldsVisibility` | bridge 字段按开关显示 |
-| `TestCurrentSettings` / `TestCurrentSettingsRejectsBadBaud` | 表单转设置并校验波特率 |
-| `TestCycleWrapsAtBothEnds` | 选项循环边界 |
-| `TestMoveFocusSkipsHiddenBridgeFields` | 焦点跳过隐藏字段 |
-| `TestMouseClickOnShortTerminalHitsTheRightField` | 短终端下点击命中正确字段 |
-| `TestTextFieldAcceptsSpaceAndMultibyteBackspace` | 文本输入和退格 |
-| `TestFormLayoutMatchesView` | 布局与渲染一致 |
+| `TestArgsClient` | client 参数、bridge 参数、token 走环境变量 |
+| `TestArgsAttach` | attach 参数、token 走环境变量 |
+| `TestValidateRejectsIncompleteConfig` | 空串口、非法时长、bridge/attach 缺字段被拒绝 |
+| `TestEmptyTokensDoNotOverrideEnvironment` | 空 token 不覆盖已有环境变量 |
+| `TestCommandWorksForIncompleteForm` | 表单未完成时仍能生成预览命令 |

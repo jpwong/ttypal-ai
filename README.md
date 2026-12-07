@@ -10,13 +10,14 @@ device over TLS.
 
 ## Features
 
-- Full-screen TUI, raw console and script-friendly follow mode
+- Raw console, detached headless sessions, and a session listing
 - Bounded RX history ring with gap markers
 - Rotating console log with per-line timestamps
 - JSON control API (Unix socket; loopback TCP with a per-session token on Windows)
 - Session discovery for `send` / `tail` / `status` / `ctl`
 - Remote serial: `relay` (server), `bridge` (tester PC), `attach` (developer PC)
-- Clickable launcher that becomes the client TUI in the same window
+- Mouse-driven launcher (`ttypal-launcher`) with grouped config pages, mode help,
+  a live session list and a copyable command preview
 - AI agent skill for serial debugging
 
 ## Install
@@ -28,7 +29,7 @@ Prebuilt archives are published on GitHub Releases for `linux/amd64`,
 version=0.10.0
 curl -LO "https://github.com/jpwong/ttypal-ai/releases/download/v${version}/ttypal_${version}_linux_amd64.tar.gz"
 tar xzf "ttypal_${version}_linux_amd64.tar.gz"
-sudo install -m 0755 ttypal /usr/local/bin/
+sudo install -m 0755 ttypal ttypal-launcher /usr/local/bin/
 sha256sum -c checksums.txt --ignore-missing
 ```
 
@@ -50,22 +51,33 @@ signed yet, so SmartScreen may warn.
 ## Quick start
 
 ```bash
-# Interactive TUI on a local port
+# Raw console on a local port (default in a terminal; Ctrl-] quits)
 ttypal client --port /dev/ttyUSB0 --baud 115200
 
-# Script-friendly follow mode; keeps running in the background
-ttypal client --port /dev/ttyUSB0 --baud 115200 --no-tui --follow &
+# Start a detached background session (returns immediately)
+ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --headless
+
+# List every session, foreground or background
+ttypal ls
 
 # Send a command and wait for the shell prompt
-ttypal send -S _dev_ttyUSB0 --wait --prompt '# ' 'uname -a'
+ttypal send -S board --wait --prompt '# ' 'uname -a'
 
 # Read recent output
-ttypal tail -S _dev_ttyUSB0 --last 4096
+ttypal tail -S board --last 4096
+
+# Stop a session
+ttypal stop -S board
 ```
 
 `ttypal --port ...` is shorthand for `ttypal client --port ...`. A session name
 defaults to the sanitized port (`/dev/ttyUSB0` -> `_dev_ttyUSB0`); pass
 `--session` to choose one.
+
+`--headless` detaches the process from the terminal (`setsid` on POSIX) and
+returns as soon as the port is open, so the session keeps running after the
+shell or terminal is closed. `ttypal ls` lists every live session, foreground or
+headless; `ttypal stop -S <session>` ends one.
 
 ## Logging
 
@@ -87,9 +99,6 @@ ttypal client --port /dev/ttyUSB0 \
 - Logs are created with mode `0600`. They can contain passwords typed at a root
   shell, so treat them as secrets.
 
-The TUI writes diagnostics to a separate `client-<session>.debug.log` and never
-draws them on screen.
-
 ## Control API
 
 Every client session exposes one newline-delimited JSON request per connection.
@@ -99,12 +108,14 @@ the loopback TCP endpoint requires the per-session token, which the CLI sends
 automatically.
 
 ```bash
+ttypal ls
 ttypal status -S _dev_ttyUSB0
 ttypal send   -S _dev_ttyUSB0 --wait --prompt '# ' 'uname -a'
 ttypal ctl    -S _dev_ttyUSB0 bridge on --relay tls://relay:7443 \
   --device tester-01/sv15 --token "$TTYPAL_BRIDGE_TOKEN"
 ttypal ctl    -S _dev_ttyUSB0 share ro
 ttypal tail   -S _dev_ttyUSB0 --last 4096
+ttypal stop   -S _dev_ttyUSB0
 ```
 
 Commands: `send`, `send_wait`, `expect_send`, `expect_send_wait`, `probe`,
@@ -126,8 +137,8 @@ ttypal attach --relay tls://relay.example:7443 \
 ```
 
 A bridge connects outbound, so the tester PC needs no inbound port. Attach opens
-the usual local session, so the TUI, control API, `send` and `tail` work the
-same way as for a local port. Design: [docs/remote-serial-design.md](docs/remote-serial-design.md).
+the usual local session, so the raw console, control API, `send` and `tail` work
+the same way as for a local port. Design: [docs/remote-serial-design.md](docs/remote-serial-design.md).
 
 ## AI agent integration
 

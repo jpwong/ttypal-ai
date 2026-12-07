@@ -1,25 +1,22 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync/atomic"
 	"syscall"
-
-	"golang.org/x/term"
+	"time"
 
 	"github.com/jpwong/ttypal-ai/internal/api"
 	"github.com/jpwong/ttypal-ai/internal/bridge"
 	"github.com/jpwong/ttypal-ai/internal/config"
+	"github.com/jpwong/ttypal-ai/internal/launcher"
 	"github.com/jpwong/ttypal-ai/internal/link"
 	"github.com/jpwong/ttypal-ai/internal/logging"
 	"github.com/jpwong/ttypal-ai/internal/protocol"
@@ -30,11 +27,8 @@ import (
 	"github.com/jpwong/ttypal-ai/internal/version"
 )
 
-// quitByte is Ctrl-] in raw mode.
-const quitByte = 0x1d
-
-// RunClient implements `ttypal client`: a local serial session with follow,
-// raw console, local log and an optional, runtime-toggleable bridge.
+// RunClient implements `ttypal client`: a local serial session with a raw
+// console, follow mode, local log and an optional, runtime-toggleable bridge.
 func RunClient(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ttypal client", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -52,10 +46,8 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		logStamps   = fs.Bool("log-timestamps", true, "prefix each log line with a timestamp")
 		logTimeFmt  = fs.String("log-time-format", logging.DefaultTimeFormat, "timestamp layout for log lines")
 		lastN       = fs.Uint64("last-n", 0, "replay this many history bytes on start (0=live only)")
-		follow      = fs.Bool("follow", true, "print RX bytes to stdout")
-		raw         = fs.Bool("raw", false, "raw console: stdin -> serial, Ctrl-] quits")
-		tuiFlag     = fs.Bool("tui", false, "force the full-screen TUI")
-		noTUI       = fs.Bool("no-tui", false, "disable the TUI and use plain follow mode")
+		raw         = fs.Bool("raw", false, "force the raw console (default when stdin and stdout are terminals)")
+		headless    = fs.Bool("headless", false, "detach and keep the session running in the background (ttypal stop ends it)")
 		duration    = fs.Duration("duration", 0, "exit after this duration (0=until Ctrl-C)")
 
 		sessionName = fs.String("session", "", "session name for discovery (default: port)")
@@ -82,14 +74,6 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ttypal client: --share must be rw or ro")
 		return 2
 	}
-	useTUI := decideTUI(*tuiFlag, *noTUI, *raw)
-	if useTUI && !term.IsTerminal(int(os.Stdout.Fd())) {
-		fmt.Fprintln(stderr, "ttypal client: --tui requires a terminal")
-		return 1
-	}
-	if !useTUI {
-		hintRaw(*raw, stderr)
-	}
 
 	scfg := serial.DefaultConfig()
 	scfg.Port = *port
@@ -102,6 +86,19 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	if sessionLabel == "" {
 		sessionLabel = scfg.Port
 	}
+	apiName := *sessionName
+	if apiName == "" {
+		apiName = sanitizeName(scfg.Port)
+	}
+	if info, live := api.LiveSession(apiName); live && info.PID != os.Getpid() {
+		fmt.Fprintf(stderr, "ttypal client: session %q is already running (pid %d, port %s); choose another --session\n",
+			apiName, info.PID, info.Port)
+		return 1
+	}
+	if *headless && !headlessChild() {
+		return startHeadless("client", args, sessionLabel, *logDir, stdout, stderr)
+	}
+	useRaw := *raw || (!*headless && interactiveTTY())
 
 	logTimeFormat := *logTimeFmt
 	if !*logStamps {
@@ -121,18 +118,7 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	}
 	defer logFile.Close()
 
-	logWriter := io.Writer(stderr)
-	if useTUI {
-		// Never write slog output to the TUI screen.
-		debugPath := strings.TrimSuffix(logPath, filepath.Ext(logPath)) + ".debug.log"
-		if f, derr := os.OpenFile(debugPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); derr == nil {
-			defer f.Close()
-			logWriter = f
-		} else {
-			logWriter = io.Discard
-		}
-	}
-	logger := newLogger("info", logWriter)
+	logger := newLogger("info", stderr)
 
 	bootID := bridge.NewBootID()
 	ring := ringbuf.New(8<<20, bootID)
@@ -189,20 +175,21 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	sessionLabel = apiName
+	var socketPath string
+	apiReady := false
 	if !*noAPI {
-		name := *sessionName
-		if name == "" {
-			name = sanitizeName(scfg.Port)
-		}
 		backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
 		// Pass an empty port so the backend reports the resolved device name
 		// instead of the literal "auto".
-		srv := api.New(backend, name, *profileName, "", scfg.Baud, logger)
+		srv := api.New(backend, sessionLabel, *profileName, "", scfg.Baud, logger)
 		if err := srv.Start(); err != nil {
 			logger.Warn("control api disabled", "err", err)
 		} else {
 			defer srv.Close()
-			logger.Info("control api ready", "socket", srv.SocketPath())
+			socketPath = srv.SocketPath()
+			apiReady = true
+			logger.Info("control api ready", "socket", socketPath)
 		}
 	}
 
@@ -211,23 +198,44 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	sub := sess.Subscribe(*lastN)
 	defer sess.Unsubscribe(sub)
 
-	if useTUI {
-		m := newTUIModel(sess, pub, sub, scfg.Port, scfg.Baud)
-		if err := runTUI(m); err != nil {
-			fmt.Fprintf(stderr, "ttypal client: tui: %v\n", err)
+	if *headless {
+		if !*noAPI && !apiReady {
+			writeHeadlessStatus(headlessStatus{
+				OK:      false,
+				Session: sessionLabel,
+				Error:   "control api did not start; see the daemon log",
+				Log:     logPath,
+			})
 			return 1
 		}
+		// Fail fast instead of leaving a detached process that retries a busy or
+		// missing port forever.
+		deadline := time.Now().Add(5 * time.Second)
+		for dev.PortName() == "" && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if dev.PortName() == "" {
+			writeHeadlessStatus(headlessStatus{
+				OK:      false,
+				Session: sessionLabel,
+				Error:   "serial port " + scfg.Port + " did not open (busy or missing)",
+				Log:     logPath,
+			})
+			return 1
+		}
+		writeHeadlessStatus(headlessStatus{
+			OK:      true,
+			Session: sessionLabel,
+			Port:    dev.PortName(),
+			Socket:  socketPath,
+			Log:     logPath,
+		})
+		<-ctx.Done()
 		return 0
 	}
 
-	if *raw {
-		restore := makeRaw(stderr)
-		defer restore()
-		startRawInput(sess, cancel, logger)
-	}
-
-	if !*follow && !*raw {
-		<-ctx.Done()
+	if useRaw {
+		runRawConsole(ctx, cancel, sess, sub, stdout, stderr, logger)
 		return 0
 	}
 
@@ -276,56 +284,6 @@ func bridgeConfigFromFlags(scfg serial.Config, relayURL, deviceID, token, caFile
 	return &cfg, dial, nil
 }
 
-func hintRaw(raw bool, stderr io.Writer) {
-	if !raw && term.IsTerminal(int(os.Stdin.Fd())) {
-		fmt.Fprintln(stderr, "hint: terminal detected; pass --raw to type into the device (Ctrl-] quits)")
-	}
-}
-
-func makeRaw(stderr io.Writer) func() {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return func() {}
-	}
-	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
-	if err != nil {
-		fmt.Fprintf(stderr, "raw mode: %v\n", err)
-		return func() {}
-	}
-	fmt.Fprintf(stderr, "raw mode, Ctrl-] quits\r\n")
-	return func() { _ = term.Restore(int(os.Stdin.Fd()), oldState) }
-}
-
-func startRawInput(sess *session.Session, cancel context.CancelFunc, logger *slog.Logger) {
-	go func() {
-		buf := make([]byte, 1024)
-		for {
-			n, err := os.Stdin.Read(buf)
-			if n > 0 {
-				chunk := buf[:n]
-				quit := false
-				if idx := bytes.IndexByte(chunk, quitByte); idx >= 0 {
-					chunk = chunk[:idx]
-					quit = true
-				}
-				if len(chunk) > 0 {
-					// TX is never buffered or replayed: a command that cannot go
-					// out now must fail, not arrive seconds later.
-					if err := sess.Write(chunk); err != nil {
-						logger.Error("serial write failed", "bytes", len(chunk), "err", err)
-					}
-				}
-				if quit {
-					cancel()
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-}
-
 func openLog(cfg logging.Config) (string, *logging.Writer, error) {
 	if cfg.Dir == "" {
 		cfg.Dir = defaultLogDir()
@@ -359,21 +317,7 @@ func defaultLogDir() string {
 	return "ttypal-logs"
 }
 
-func sanitizeName(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	if b.Len() == 0 {
-		return "serial"
-	}
-	return b.String()
-}
+func sanitizeName(s string) string { return launcher.SanitizeName(s) }
 
 // clientBackend adapts a session and publisher to the local API.
 type clientBackend struct {
