@@ -55,7 +55,7 @@ func TestResolvePrecedence(t *testing.T) {
 	if res.Token != "env-token" || res.ServerName != "relay.example" {
 		t.Fatalf("resolved = %+v", res)
 	}
-	if !strings.HasPrefix(res.CAFile, "/") || strings.HasSuffix(res.CAFile, "~/ca.pem") {
+	if !filepath.IsAbs(res.CAFile) || strings.Contains(res.CAFile, "~") {
 		t.Fatalf("ca path not expanded: %q", res.CAFile)
 	}
 	// Explicit flags win over the profile.

@@ -348,12 +348,14 @@ func TestExpandPath(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 
+	// expandPath expands the variable only and keeps the separator as written,
+	// so "$HOME/ca.pem" keeps its forward slash on Windows.
 	cases := map[string]string{
 		"~":              home,
 		"~/ca.pem":       filepath.Join(home, "ca.pem"),
 		"~/.config/x":    filepath.Join(home, ".config", "x"),
 		"/abs/ca.pem":    "/abs/ca.pem",
-		"$HOME/ca.pem":   filepath.Join(home, "ca.pem"),
+		"$HOME/ca.pem":   home + "/ca.pem",
 		"~someone/other": "~someone/other",
 	}
 	for in, want := range cases {
