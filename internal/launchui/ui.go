@@ -828,6 +828,23 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	u.fillPorts()
 	u.refreshCommandPreview()
 	u.remoteReady = true
+	if u.activePage == pageRemote || u.activePage == pageBridge {
+		page := u.activePage
+		go func() {
+			// Wait for Application.Run to enter its event loop, then populate the
+			// dropdowns for the page that was restored from settings.
+			u.app.QueueUpdateDraw(func() {
+				if u.activePage != page {
+					return
+				}
+				if page == pageRemote {
+					u.refreshRemoteTargets()
+				} else {
+					u.refreshBridgeTargets()
+				}
+			})
+		}()
+	}
 
 	go u.tick()
 
