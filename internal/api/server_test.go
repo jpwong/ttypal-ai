@@ -72,7 +72,7 @@ func (b *testBackend) SetBridge(on bool) error {
 	b.mu.Unlock()
 	return nil
 }
-func (b *testBackend) ConfigureBridge(relay, device, token, ca string, insecure bool) error {
+func (b *testBackend) ConfigureBridge(relay, platform, endpoint, token, ca string, insecure bool) error {
 	b.mu.Lock()
 	b.configured = true
 	b.mu.Unlock()
@@ -100,7 +100,7 @@ func startAPI(t *testing.T) (*Server, *testBackend, string) {
 
 	backend := &testBackend{sess: sess, dev: dev, logPath: "/tmp/test.log", share: "rw"}
 	name := "ttypal-test-" + t.Name()
-	srv := New(backend, name, "test", "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := New(backend, name, "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestSendWait(t *testing.T) {
 func TestBridgeAndShareControls(t *testing.T) {
 	_, _, socket := startAPI(t)
 
-	resp := call(t, socket, map[string]any{"cmd": "bridge", "action": "on", "relay": "tls://x:1", "device_id": "d", "token": "t"})
+	resp := call(t, socket, map[string]any{"cmd": "bridge", "action": "on", "relay": "tls://x:1", "platform_id": "lab-pc", "endpoint_id": "sv15", "token": "t"})
 	if resp["status"] != "ok" {
 		t.Fatalf("bridge on = %v", resp)
 	}
@@ -303,7 +303,7 @@ func TestTCPAuthentication(t *testing.T) {
 	dev.sess = sess
 	backend := &testBackend{sess: sess, dev: dev, logPath: "/tmp/test.log", share: "rw"}
 
-	srv := New(backend, "ttypal-test-tcp-"+t.Name(), "test", "COM5", 1500000,
+	srv := New(backend, "ttypal-test-tcp-"+t.Name(), "COM5", 1500000,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	srv.network, srv.address = "tcp", "127.0.0.1:0"
 	srv.requireToken = true
@@ -473,7 +473,7 @@ func startAPIWith(t *testing.T, dev session.Device, ring *ringbuf.Ring) (*Server
 	}
 	backend := &testBackend{sess: sess, logPath: "/tmp/test.log", share: "rw"}
 	name := "ttypal-test-" + t.Name()
-	srv := New(backend, name, "test", "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := New(backend, name, "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestSendWaitTimesOutWhenOnlyTheEchoContainsThePrompt(t *testing.T) {
 	dev.sess = sess
 	backend := &testBackend{sess: sess, logPath: "/tmp/test.log", share: "rw"}
 	name := "ttypal-test-" + t.Name()
-	srv := New(backend, name, "test", "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := New(backend, name, "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +538,7 @@ func TestClosingAnOlderSessionKeepsTheNewerSocket(t *testing.T) {
 
 	name := "ttypal-test-" + t.Name()
 	newServer := func() *Server {
-		return New(backend, name, "test", "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		return New(backend, name, "COM5", 1500000, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}
 
 	old := newServer()

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -29,13 +30,22 @@ type Server struct {
 	log    *slog.Logger
 
 	mu      sync.Mutex
-	devices map[string]*deviceState
+	devices map[endpointKey]*deviceState
 
 	conns atomic.Int64
 }
 
+// endpointKey is the relay's identity for one serial endpoint. Platform and
+// endpoint are explicit fields so no code has to split a device_id string.
+type endpointKey struct {
+	Platform string
+	Endpoint string
+}
+
+func (k endpointKey) String() string { return k.Platform + "/" + k.Endpoint }
+
 type deviceState struct {
-	id            string
+	key           endpointKey
 	bridge        *writer
 	bootID        string
 	oldestSeq     uint64
@@ -62,7 +72,7 @@ func New(cfg Config, tokens Tokens, logger *slog.Logger) *Server {
 		cfg:     cfg,
 		tokens:  tokens,
 		log:     logger,
-		devices: make(map[string]*deviceState),
+		devices: make(map[endpointKey]*deviceState),
 	}
 }
 
@@ -168,24 +178,9 @@ func (s *Server) handle(ctx context.Context, nc net.Conn) {
 
 // ---------------------------------------------------------------- bridge side
 
-type helloMsg struct {
-	Protocol      int             `json:"protocol"`
-	Role          string          `json:"role"`
-	DeviceID      string          `json:"device_id"`
-	Token         string          `json:"token"`
-	BootID        string          `json:"boot_id"`
-	BridgeVersion string          `json:"bridge_version"`
-	Serial        json.RawMessage `json:"serial"`
-	Buffer        struct {
-		HistoryBytes int    `json:"history_bytes"`
-		OldestSeq    uint64 `json:"oldest_seq"`
-		NewestSeq    uint64 `json:"newest_seq"`
-	} `json:"buffer"`
-}
-
 func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f protocol.Frame) {
 	remote := nc.RemoteAddr().String()
-	var hello helloMsg
+	var hello protocol.HelloPayload
 	if err := f.DecodeJSON(&hello); err != nil {
 		_ = sendError(w, "bad_frame", err.Error())
 		s.audit("hello_err", "remote", remote, "code", "bad_frame")
@@ -193,28 +188,41 @@ func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f pro
 	}
 	if hello.Protocol != protocol.Version {
 		_ = sendJSON(w, protocol.HelloErr, map[string]any{"code": "version", "message": "unsupported protocol"})
-		s.audit("hello_err", "device_id", hello.DeviceID, "remote", remote, "code", "version")
+		s.audit("hello_err", "platform", hello.PlatformID, "endpoint", hello.EndpointID, "remote", remote, "code", "version")
 		return
 	}
-	if _, ok := s.tokens.DeviceAuth(hello.DeviceID, hello.Token); !ok {
-		s.log.Warn("bridge auth failed", "device_id", hello.DeviceID, "remote", remote)
-		_ = sendJSON(w, protocol.HelloErr, map[string]any{"code": "auth", "message": "invalid device token"})
-		s.audit("hello_err", "device_id", hello.DeviceID, "remote", remote, "code", "auth")
+	key := endpointKey{Platform: hello.PlatformID, Endpoint: hello.EndpointID}
+	if !protocol.ValidName(key.Platform) || !protocol.ValidName(key.Endpoint) {
+		_ = sendJSON(w, protocol.HelloErr, map[string]any{"code": "bad_endpoint", "message": "invalid platform or endpoint name"})
+		s.audit("hello_err", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "bad_endpoint")
+		return
+	}
+	credential, cred, ok := s.tokens.Auth(hello.Token)
+	if !ok {
+		s.log.Warn("bridge auth failed", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote)
+		_ = sendJSON(w, protocol.HelloErr, map[string]any{"code": "auth", "message": "invalid token"})
+		s.audit("hello_err", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "auth")
+		return
+	}
+	if !cred.CanPublish(key.Platform, key.Endpoint) {
+		s.log.Warn("bridge publish denied", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote)
+		_ = sendJSON(w, protocol.HelloErr, map[string]any{"code": "not_allowed", "message": "credential may not publish this endpoint"})
+		s.audit("hello_err", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "not_allowed")
 		return
 	}
 
 	now := time.Now()
 	s.mu.Lock()
-	ds := s.devices[hello.DeviceID]
+	ds := s.devices[key]
 	if ds == nil {
-		ds = &deviceState{id: hello.DeviceID}
-		s.devices[hello.DeviceID] = ds
+		ds = &deviceState{key: key}
+		s.devices[key] = ds
 	}
 	if ds.bridge != nil {
 		s.mu.Unlock()
-		s.log.Warn("duplicate bridge", "device_id", hello.DeviceID)
-		_ = sendJSON(w, protocol.HelloErr, map[string]any{"code": "duplicate", "message": "device already connected"})
-		s.audit("hello_err", "device_id", hello.DeviceID, "remote", remote, "code", "duplicate")
+		s.log.Warn("duplicate bridge", "platform", key.Platform, "endpoint", key.Endpoint)
+		_ = sendJSON(w, protocol.HelloErr, map[string]any{"code": "duplicate", "message": "endpoint already connected"})
+		s.audit("hello_err", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "duplicate")
 		return
 	}
 	ds.bridge = w
@@ -229,7 +237,9 @@ func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f pro
 	_ = sendJSON(w, protocol.HelloAck, map[string]any{
 		"protocol":            protocol.Version,
 		"relay_version":       "0.1.0",
-		"device_id":           hello.DeviceID,
+		"platform_id":         key.Platform,
+		"endpoint_id":         key.Endpoint,
+		"credential":          credential,
 		"heartbeat_s":         s.cfg.Limits.HeartbeatS,
 		"heartbeat_timeout_s": s.cfg.Limits.HeartbeatTimeoutS,
 		"lease_ttl_s":         s.cfg.Limits.LeaseTTLS,
@@ -237,8 +247,8 @@ func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f pro
 		"max_replay_bytes":    s.cfg.Limits.MaxReplayBytes,
 	})
 
-	s.log.Info("bridge connected", "device_id", hello.DeviceID, "remote", remote)
-	s.audit("bridge_connect", "device_id", hello.DeviceID, "remote", remote, "bridge_version", hello.BridgeVersion)
+	s.log.Info("bridge connected", "platform", key.Platform, "endpoint", key.Endpoint, "credential", credential, "remote", remote)
+	s.audit("bridge_connect", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "bridge_version", hello.BridgeVersion)
 	defer s.bridgeGone(ds, w, nc)
 
 	timeout := time.Duration(s.cfg.Limits.HeartbeatTimeoutS) * time.Second
@@ -246,7 +256,7 @@ func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f pro
 		_ = nc.SetReadDeadline(time.Now().Add(timeout))
 		f, err := protocol.ReadFrameLimit(nc, s.cfg.Limits.MaxFrame)
 		if err != nil {
-			s.audit("bridge_disconnect", "device_id", hello.DeviceID, "remote", remote, "err", err.Error())
+			s.audit("bridge_disconnect", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "err", err.Error())
 			return
 		}
 		now = time.Now()
@@ -277,7 +287,7 @@ func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f pro
 				ds.lastSeen = now
 				s.mu.Unlock()
 			} else {
-				s.log.Warn("ignoring malformed STATUS from bridge", "device_id", hello.DeviceID)
+				s.log.Warn("ignoring malformed STATUS from bridge", "platform", key.Platform, "endpoint", key.Endpoint)
 			}
 			s.forwardToClient(ds, f)
 
@@ -295,7 +305,7 @@ func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f pro
 			}
 			if err := f.DecodeJSON(&hb); err != nil {
 				// Do not zero the cached stream state on a malformed payload.
-				s.log.Warn("ignoring malformed HEARTBEAT from bridge", "device_id", hello.DeviceID, "err", err)
+				s.log.Warn("ignoring malformed HEARTBEAT from bridge", "platform", key.Platform, "endpoint", key.Endpoint, "err", err)
 			} else {
 				s.mu.Lock()
 				ds.oldestSeq = hb.OldestSeq
@@ -309,11 +319,11 @@ func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f pro
 			_ = w.send(protocol.Frame{Type: protocol.HeartbeatAck, Payload: f.Payload})
 
 		case protocol.Bye:
-			s.log.Info("bridge said bye", "device_id", hello.DeviceID)
+			s.log.Info("bridge said bye", "platform", key.Platform, "endpoint", key.Endpoint)
 			return
 
 		default:
-			s.log.Debug("ignoring bridge frame", "device_id", hello.DeviceID, "type", f.Type)
+			s.log.Debug("ignoring bridge frame", "platform", key.Platform, "endpoint", key.Endpoint, "type", f.Type)
 		}
 	}
 }
@@ -328,8 +338,8 @@ func (s *Server) bridgeGone(ds *deviceState, w *writer, nc net.Conn) {
 	ds.leaseUntil = time.Time{}
 	s.mu.Unlock()
 
-	s.log.Info("bridge disconnected", "device_id", ds.id, "remote", nc.RemoteAddr().String())
-	s.audit("bridge_offline", "device_id", ds.id, "remote", nc.RemoteAddr().String())
+	s.log.Info("bridge disconnected", "platform", ds.key.Platform, "endpoint", ds.key.Endpoint, "remote", nc.RemoteAddr().String())
+	s.audit("bridge_offline", "platform", ds.key.Platform, "endpoint", ds.key.Endpoint, "remote", nc.RemoteAddr().String())
 	if client != nil {
 		// Queue the error first, then close gracefully so the writer drains it.
 		client.sendError("offline", "bridge disconnected")
@@ -348,21 +358,9 @@ func (s *Server) forwardToClient(ds *deviceState, f protocol.Frame) {
 
 // ---------------------------------------------------------------- client side
 
-type attachMsg struct {
-	Protocol int    `json:"protocol"`
-	Role     string `json:"role"`
-	DeviceID string `json:"device_id"`
-	Token    string `json:"token"`
-	Mode     string `json:"mode"`
-	FromSeq  uint64 `json:"from_seq"`
-	BootID   string `json:"boot_id"`
-	LastN    uint64 `json:"last_n"`
-	Client   string `json:"client"`
-}
-
 func (s *Server) handleClient(ctx context.Context, nc net.Conn, w *writer, f protocol.Frame) {
 	remote := nc.RemoteAddr().String()
-	var msg attachMsg
+	var msg protocol.AttachPayload
 	if err := f.DecodeJSON(&msg); err != nil {
 		_ = sendError(w, "bad_frame", err.Error())
 		s.audit("attach_err", "remote", remote, "code", "bad_frame")
@@ -370,60 +368,60 @@ func (s *Server) handleClient(ctx context.Context, nc net.Conn, w *writer, f pro
 	}
 	if msg.Protocol != protocol.Version {
 		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "version", "message": "unsupported protocol"})
-		s.audit("attach_err", "device_id", msg.DeviceID, "remote", remote, "code", "version")
+		s.audit("attach_err", "platform", msg.PlatformID, "endpoint", msg.EndpointID, "remote", remote, "code", "version")
 		return
 	}
-	name, acl, ok := s.tokens.ClientAuth(msg.Token)
-	if !ok || !acl.Allows(msg.DeviceID) {
-		s.log.Warn("client auth failed", "client", name, "device_id", msg.DeviceID, "remote", remote)
-		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "auth", "message": "invalid client token or device"})
-		s.audit("attach_err", "client", name, "device_id", msg.DeviceID, "remote", remote, "code", "auth")
+	key := endpointKey{Platform: msg.PlatformID, Endpoint: msg.EndpointID}
+	if !protocol.ValidName(key.Platform) || !protocol.ValidName(key.Endpoint) {
+		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "bad_endpoint", "message": "invalid platform or endpoint name"})
+		s.audit("attach_err", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "bad_endpoint")
 		return
 	}
-	devACL, known := s.tokens.Devices[msg.DeviceID]
-	if !known {
-		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "not_found", "message": "unknown device"})
-		s.audit("attach_err", "client", name, "device_id", msg.DeviceID, "remote", remote, "code", "not_found")
-		return
-	}
-	if !devACL.AllowsClient(name) {
-		s.log.Warn("client not allowed for device", "client", name, "device_id", msg.DeviceID, "remote", remote)
-		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "auth", "message": "device does not allow this client"})
-		s.audit("attach_err", "client", name, "device_id", msg.DeviceID, "remote", remote, "code", "device_acl")
+	credential, cred, ok := s.tokens.Auth(msg.Token)
+	if !ok {
+		s.log.Warn("client auth failed", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote)
+		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "auth", "message": "invalid token"})
+		s.audit("attach_err", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "auth")
 		return
 	}
 
 	mode := msg.Mode
 	if mode == "" {
-		mode = acl.EffectiveMode()
+		mode = "ro"
 	}
 	if mode != "rw" && mode != "ro" {
-		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "bad_frame", "message": "mode must be rw or ro"})
-		s.audit("attach_err", "client", name, "device_id", msg.DeviceID, "remote", remote, "code", "bad_mode")
+		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "bad_mode", "message": "mode must be rw or ro"})
+		s.audit("attach_err", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "bad_mode")
 		return
 	}
-	if !acl.AllowsMode(mode) {
+	if !cred.CanConsume(key.Platform, key.Endpoint, "ro") {
+		s.log.Warn("client consume denied", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote)
+		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "not_allowed", "message": "credential may not consume this endpoint"})
+		s.audit("attach_err", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "not_allowed")
+		return
+	}
+	if mode == "rw" && !cred.CanConsume(key.Platform, key.Endpoint, "rw") {
 		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "read_only", "message": "token is read-only"})
-		s.audit("attach_err", "client", name, "device_id", msg.DeviceID, "remote", remote, "code", "read_only")
+		s.audit("attach_err", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "read_only")
 		return
 	}
 
 	now := time.Now()
 	s.mu.Lock()
-	ds := s.devices[msg.DeviceID]
+	ds := s.devices[key]
 	if ds == nil || ds.bridge == nil {
 		s.mu.Unlock()
 		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "offline", "message": "bridge is offline"})
-		s.audit("attach_err", "client", name, "device_id", msg.DeviceID, "remote", remote, "code", "offline")
+		s.audit("attach_err", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "offline")
 		return
 	}
 	if ds.client != nil {
 		s.mu.Unlock()
-		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "busy", "message": "device already has a client"})
-		s.audit("attach_err", "client", name, "device_id", msg.DeviceID, "remote", remote, "code", "busy")
+		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "busy", "message": "endpoint already has a client"})
+		s.audit("attach_err", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "busy")
 		return
 	}
-	cc := newClientPeer(s, nc, w, name, msg.DeviceID, mode, s.cfg.Limits.ClientQueueBytes)
+	cc := newClientPeer(s, nc, w, credential, key, mode, s.cfg.Limits.ClientQueueBytes)
 	ds.client = cc
 	if mode == "rw" {
 		ds.leaseUntil = now.Add(time.Duration(s.cfg.Limits.LeaseTTLS) * time.Second)
@@ -438,11 +436,13 @@ func (s *Server) handleClient(ctx context.Context, nc net.Conn, w *writer, f pro
 	s.mu.Unlock()
 
 	if mode == "rw" {
-		s.audit("lease_grant", "client", name, "device_id", msg.DeviceID, "ttl_s", s.cfg.Limits.LeaseTTLS)
+		s.audit("lease_grant", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "ttl_s", s.cfg.Limits.LeaseTTLS)
 	}
 
 	_ = sendJSON(w, protocol.AttachAck, map[string]any{
-		"device_id":   msg.DeviceID,
+		"platform_id": key.Platform,
+		"endpoint_id": key.Endpoint,
+		"credential":  credential,
 		"mode":        mode,
 		"boot_id":     bootID,
 		"oldest_seq":  oldest,
@@ -468,11 +468,14 @@ func (s *Server) handleClient(ctx context.Context, nc net.Conn, w *writer, f pro
 		"last_n":    lastN,
 		"max_bytes": s.cfg.Limits.MaxReplayBytes,
 	})
-	_ = bridge.sendJSON(protocol.StreamStart, map[string]any{"device_id": msg.DeviceID})
+	_ = bridge.sendJSON(protocol.StreamStart, map[string]any{
+		"platform_id": key.Platform,
+		"endpoint_id": key.Endpoint,
+	})
 	ds.ctlMu.Unlock()
 
-	s.log.Info("client attached", "client", name, "device_id", msg.DeviceID, "mode", mode, "remote", remote)
-	s.audit("client_attach", "client", name, "device_id", msg.DeviceID, "mode", mode, "remote", remote)
+	s.log.Info("client attached", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "mode", mode, "remote", remote)
+	s.audit("client_attach", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "mode", mode, "remote", remote)
 
 	go cc.writeLoop(ctx)
 	go cc.leaseLoop(ctx)
@@ -483,7 +486,7 @@ func (s *Server) handleClient(ctx context.Context, nc net.Conn, w *writer, f pro
 		_ = nc.SetReadDeadline(time.Now().Add(timeout))
 		f, err := protocol.ReadFrameLimit(nc, s.cfg.Limits.MaxFrame)
 		if err != nil {
-			s.audit("client_timeout", "client", name, "device_id", msg.DeviceID, "remote", remote, "err", err.Error())
+			s.audit("client_timeout", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "err", err.Error())
 			return
 		}
 		switch f.Type {
@@ -499,12 +502,12 @@ func (s *Server) handleClient(ctx context.Context, nc net.Conn, w *writer, f pro
 			cc.renewLease()
 			_ = w.send(protocol.Frame{Type: protocol.HeartbeatAck, Payload: f.Payload})
 		case protocol.Detach:
-			s.audit("client_detach", "client", name, "device_id", msg.DeviceID, "reason", "detach")
+			s.audit("client_detach", "credential", credential, "platform", key.Platform, "endpoint", key.Endpoint, "reason", "detach")
 			return
 		case protocol.Bye:
 			return
 		default:
-			s.log.Debug("ignoring client frame", "client", name, "type", f.Type)
+			s.log.Debug("ignoring client frame", "credential", credential, "type", f.Type)
 		}
 	}
 }
@@ -514,7 +517,7 @@ func (s *Server) clientGone(cc *clientPeer, bridge *writer) {
 	cc.close()
 
 	s.mu.Lock()
-	ds := s.devices[cc.deviceID]
+	ds := s.devices[cc.key]
 	s.mu.Unlock()
 
 	if ds != nil {
@@ -523,7 +526,10 @@ func (s *Server) clientGone(cc *clientPeer, bridge *writer) {
 		// STREAM_STOP and live streaming stops silently.
 		ds.ctlMu.Lock()
 		if bridge != nil {
-			_ = bridge.sendJSON(protocol.StreamStop, map[string]any{"device_id": cc.deviceID})
+			_ = bridge.sendJSON(protocol.StreamStop, map[string]any{
+				"platform_id": cc.key.Platform,
+				"endpoint_id": cc.key.Endpoint,
+			})
 		}
 		s.mu.Lock()
 		if ds.client == cc {
@@ -534,8 +540,8 @@ func (s *Server) clientGone(cc *clientPeer, bridge *writer) {
 		ds.ctlMu.Unlock()
 	}
 
-	s.log.Info("client detached", "client", cc.name, "device_id", cc.deviceID)
-	s.audit("client_detach", "client", cc.name, "device_id", cc.deviceID)
+	s.log.Info("client detached", "credential", cc.name, "platform", cc.key.Platform, "endpoint", cc.key.Endpoint)
+	s.audit("client_detach", "credential", cc.name, "platform", cc.key.Platform, "endpoint", cc.key.Endpoint)
 }
 
 func (s *Server) handleList(w *writer, f protocol.Frame, remote string) {
@@ -551,33 +557,21 @@ func (s *Server) handleList(w *writer, f protocol.Frame, remote string) {
 		_ = sendError(w, "version", "unsupported protocol")
 		return
 	}
-	name, acl, ok := s.tokens.ClientAuth(req.Token)
+	credential, cred, ok := s.tokens.Auth(req.Token)
 	if !ok {
-		_ = sendError(w, "auth", "invalid client token")
+		_ = sendError(w, "auth", "invalid token")
 		s.audit("list_err", "remote", remote, "code", "auth")
 		return
 	}
 
-	type entry struct {
-		DeviceID      string `json:"device_id"`
-		Online        bool   `json:"online"`
-		SerialOK      bool   `json:"serial_ok"`
-		Busy          bool   `json:"busy"`
-		BootID        string `json:"boot_id,omitempty"`
-		OldestSeq     uint64 `json:"oldest_seq"`
-		NewestSeq     uint64 `json:"newest_seq"`
-		BridgeVersion string `json:"bridge_version,omitempty"`
-		LastSeen      int64  `json:"last_seen,omitempty"`
-	}
-
 	s.mu.Lock()
-	out := make([]entry, 0, len(s.devices))
-	for id, ds := range s.devices {
-		if !acl.Allows(id) || !s.tokens.Devices[id].AllowsClient(name) {
+	groups := make(map[string][]protocol.EndpointInfo)
+	for key, ds := range s.devices {
+		if !cred.CanSee(key.Platform, key.Endpoint) {
 			continue
 		}
-		e := entry{
-			DeviceID:      id,
+		e := protocol.EndpointInfo{
+			EndpointID:    key.Endpoint,
 			Online:        ds.bridge != nil,
 			SerialOK:      ds.serialOK,
 			Busy:          ds.client != nil,
@@ -589,21 +583,38 @@ func (s *Server) handleList(w *writer, f protocol.Frame, remote string) {
 		if !ds.lastSeen.IsZero() {
 			e.LastSeen = ds.lastSeen.UnixMilli()
 		}
-		out = append(out, e)
+		groups[key.Platform] = append(groups[key.Platform], e)
 	}
 	s.mu.Unlock()
 
-	_ = sendJSON(w, protocol.ListResp, map[string]any{"devices": out})
+	platforms := make([]string, 0, len(groups))
+	for platform := range groups {
+		platforms = append(platforms, platform)
+	}
+	sort.Strings(platforms)
+	out := make([]protocol.PlatformInfo, 0, len(platforms))
+	for _, platform := range platforms {
+		entries := groups[platform]
+		sort.Slice(entries, func(i, j int) bool { return entries[i].EndpointID < entries[j].EndpointID })
+		out = append(out, protocol.PlatformInfo{PlatformID: platform, Endpoints: entries})
+	}
+
+	_ = sendJSON(w, protocol.ListResp, protocol.ListResponse{
+		Credential: credential,
+		Publish:    cred.Publish,
+		Consume:    cred.Consume,
+		Platforms:  out,
+	})
 }
 
 // ---------------------------------------------------------------- client peer
 
 type clientPeer struct {
-	s        *Server
-	nc       net.Conn
-	w        *writer
-	name     string
-	deviceID string
+	s    *Server
+	nc   net.Conn
+	w    *writer
+	name string
+	key  endpointKey
 
 	mu   sync.Mutex
 	mode string
@@ -628,7 +639,7 @@ type clientPeer struct {
 	dropped atomic.Uint64
 }
 
-func newClientPeer(s *Server, nc net.Conn, w *writer, name, deviceID, mode string, queueBytes int) *clientPeer {
+func newClientPeer(s *Server, nc net.Conn, w *writer, name string, key endpointKey, mode string, queueBytes int) *clientPeer {
 	budget := queueBytes
 	if budget <= 0 {
 		budget = 512 << 10
@@ -638,7 +649,7 @@ func newClientPeer(s *Server, nc net.Conn, w *writer, name, deviceID, mode strin
 		nc:       nc,
 		w:        w,
 		name:     name,
-		deviceID: deviceID,
+		key:      key,
 		mode:     mode,
 		ctrl:     make(chan protocol.Frame, 64),
 		data:     make(chan protocol.Frame, dataQueueFrames),
@@ -788,11 +799,11 @@ func (c *clientPeer) flushGap() error {
 	}
 	c.s.mu.Lock()
 	var bootID string
-	if ds := c.s.devices[c.deviceID]; ds != nil {
+	if ds := c.s.devices[c.key]; ds != nil {
 		bootID = ds.bootID
 	}
 	c.s.mu.Unlock()
-	c.s.audit("gap_drop", "client", c.name, "device_id", c.deviceID,
+	c.s.audit("gap_drop", "credential", c.name, "platform", c.key.Platform, "endpoint", c.key.Endpoint,
 		"lost_bytes", gap.lost, "oldest_seq", gap.oldest, "newest_seq", gap.newest)
 	return c.w.sendJSON(protocol.Gap, map[string]any{
 		"boot_id":    bootID,
@@ -851,7 +862,7 @@ func (c *clientPeer) leaseValid() bool {
 		return false
 	}
 	c.s.mu.Lock()
-	ds := c.s.devices[c.deviceID]
+	ds := c.s.devices[c.key]
 	valid := ds != nil && ds.client == c && !ds.leaseUntil.IsZero() && time.Now().Before(ds.leaseUntil)
 	c.s.mu.Unlock()
 	return valid
@@ -865,7 +876,7 @@ func (c *clientPeer) renewLease() {
 		return
 	}
 	c.s.mu.Lock()
-	ds := c.s.devices[c.deviceID]
+	ds := c.s.devices[c.key]
 	if ds != nil && ds.client == c {
 		ds.leaseUntil = time.Now().Add(time.Duration(c.s.cfg.Limits.LeaseTTLS) * time.Second)
 	}
@@ -903,7 +914,7 @@ func (c *clientPeer) leaseExpired() bool {
 		return false
 	}
 	c.s.mu.Lock()
-	ds := c.s.devices[c.deviceID]
+	ds := c.s.devices[c.key]
 	expired := ds != nil && ds.client == c && !ds.leaseUntil.IsZero() && time.Now().After(ds.leaseUntil)
 	c.s.mu.Unlock()
 	return expired
@@ -913,7 +924,7 @@ func (c *clientPeer) expire() {
 	c.mu.Lock()
 	c.mode = "ro"
 	c.mu.Unlock()
-	c.s.audit("lease_expire", "client", c.name, "device_id", c.deviceID)
+	c.s.audit("lease_expire", "credential", c.name, "platform", c.key.Platform, "endpoint", c.key.Endpoint)
 	c.sendError("lease_expired", "write lease expired; client is now read-only")
 }
 

@@ -20,6 +20,8 @@ const TokenEnv = "TTYPAL_BRIDGE_TOKEN"
 
 // Config is the full bridge configuration.
 type Config struct {
+	Platform  Platform      `toml:"platform"`
+	Endpoint  Endpoint      `toml:"endpoint"`
 	Relay     Relay         `toml:"relay"`
 	Serial    serial.Config `toml:"serial"`
 	Buffer    Buffer        `toml:"buffer"`
@@ -31,12 +33,22 @@ type Config struct {
 	Warnings []string `toml:"-"`
 }
 
+// Platform is the [platform] section: the host that owns the serial port.
+type Platform struct {
+	ID string `toml:"id"`
+}
+
+// Endpoint is the [endpoint] section: one serial channel on the platform.
+type Endpoint struct {
+	ID string `toml:"id"`
+}
+
 // Relay is the [relay] section.
 type Relay struct {
 	URL        string `toml:"url"`
 	Token      string `toml:"token"`
-	DeviceID   string `toml:"device_id"`
 	CAFile     string `toml:"ca_file"`
+	CAPEM      string `toml:"ca_pem"`
 	ServerName string `toml:"server_name"`
 	Insecure   bool   `toml:"insecure"`
 }
@@ -181,8 +193,17 @@ func ApplyEnv(c *Config) {
 
 // Validate normalises zero-valued limits and rejects unusable configs.
 func (c *Config) Validate() error {
-	if strings.TrimSpace(c.Relay.DeviceID) == "" {
-		return fmt.Errorf("config: relay.device_id is required")
+	if strings.TrimSpace(c.Platform.ID) == "" {
+		return fmt.Errorf("config: platform.id is required")
+	}
+	if !protocol.ValidName(c.Platform.ID) {
+		return fmt.Errorf("config: platform.id %q is invalid", c.Platform.ID)
+	}
+	if strings.TrimSpace(c.Endpoint.ID) == "" {
+		return fmt.Errorf("config: endpoint.id is required")
+	}
+	if !protocol.ValidName(c.Endpoint.ID) {
+		return fmt.Errorf("config: endpoint.id %q is invalid", c.Endpoint.ID)
 	}
 	if strings.TrimSpace(c.Relay.Token) == "" {
 		return fmt.Errorf("config: relay token is required (set %s or relay.token)", TokenEnv)

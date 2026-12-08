@@ -1,5 +1,5 @@
 // Package remote implements a relay client as a session source, so a remote
-// device can be viewed and controlled exactly like a local serial port.
+// endpoint can be viewed and controlled exactly like a local serial port.
 package remote
 
 import (
@@ -33,13 +33,14 @@ type FatalError struct {
 
 func (e *FatalError) Error() string { return e.Code + ": " + e.Message }
 
-// Config describes one remote device attachment.
+// Config describes one remote endpoint attachment.
 type Config struct {
-	DeviceID string
-	Token    string
-	Mode     string
-	LastN    uint64
-	Client   string
+	PlatformID string
+	EndpointID string
+	Token      string
+	Mode       string
+	LastN      uint64
+	Client     string
 
 	Heartbeat        time.Duration
 	HeartbeatTimeout time.Duration
@@ -116,7 +117,9 @@ func New(cfg Config, dial link.Dialer, ring *ringbuf.Ring, logger *slog.Logger) 
 	}
 }
 
-func (s *Source) PortName() string { return "remote:" + s.cfg.DeviceID }
+func (s *Source) PortName() string {
+	return "remote:" + s.cfg.PlatformID + "/" + s.cfg.EndpointID
+}
 
 func (s *Source) Updates() <-chan struct{} { return s.updates }
 
@@ -193,15 +196,15 @@ func (s *Source) session(ctx context.Context, conn net.Conn) error {
 
 	_ = conn.SetDeadline(time.Now().Add(s.cfg.HandshakeTimeout))
 	req := map[string]any{
-		"protocol":  protocol.Version,
-		"role":      "client",
-		"device_id": s.cfg.DeviceID,
-		"token":     s.cfg.Token,
-		"mode":      s.cfg.Mode,
-		"from_seq":  fromSeq,
-		"boot_id":   boot,
-		"last_n":    lastN,
-		"client":    s.cfg.Client,
+		"protocol":    protocol.Version,
+		"platform_id": s.cfg.PlatformID,
+		"endpoint_id": s.cfg.EndpointID,
+		"token":       s.cfg.Token,
+		"mode":        s.cfg.Mode,
+		"from_seq":    fromSeq,
+		"boot_id":     boot,
+		"last_n":      lastN,
+		"client":      s.cfg.Client,
 	}
 	f, err := protocol.NewJSONFrame(protocol.Attach, req)
 	if err != nil {
@@ -235,7 +238,7 @@ func (s *Source) session(ctx context.Context, conn net.Conn) error {
 			e.Message = "attach rejected"
 		}
 		switch e.Code {
-		case "auth", "version", "read_only", "not_found":
+		case "auth", "version", "read_only", "not_allowed", "bad_endpoint", "bad_mode":
 			return &FatalError{Code: e.Code, Message: e.Message}
 		default:
 			return fmt.Errorf("attach: %s: %s", e.Code, e.Message)
@@ -245,7 +248,7 @@ func (s *Source) session(ctx context.Context, conn net.Conn) error {
 	}
 
 	s.setWriter(w)
-	s.log.Info("remote attached", "device_id", s.cfg.DeviceID, "mode", s.cfg.Mode)
+	s.log.Info("remote attached", "platform", s.cfg.PlatformID, "endpoint", s.cfg.EndpointID, "mode", s.cfg.Mode)
 	if ack.Reset {
 		s.writeMarker("\r\n[ttypal] remote stream reset (boot changed)\r\n")
 	}

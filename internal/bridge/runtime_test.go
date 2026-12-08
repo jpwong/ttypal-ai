@@ -68,10 +68,11 @@ func (s *captureSender) Frames() []protocol.Frame {
 
 func testConfig() config.Config {
 	cfg := config.Default()
+	cfg.Platform = config.Platform{ID: "tester-01"}
+	cfg.Endpoint = config.Endpoint{ID: "sv15"}
 	cfg.Relay = config.Relay{
-		URL:      "tls://relay.example:7443",
-		Token:    "token",
-		DeviceID: "tester-01/sv15",
+		URL:   "tls://relay.example:7443",
+		Token: "token",
 	}
 	cfg.Buffer.MaxDataBytes = 16
 	return cfg
@@ -121,7 +122,7 @@ func TestHelloAndHeartbeat(t *testing.T) {
 	if err := json.Unmarshal(raw, &hello); err != nil {
 		t.Fatal(err)
 	}
-	if hello["device_id"] != "tester-01/sv15" || hello["boot_id"] != "boot-1" {
+	if hello["platform_id"] != "tester-01" || hello["endpoint_id"] != "sv15" || hello["boot_id"] != "boot-1" {
 		t.Fatalf("hello = %v", hello)
 	}
 	serial := hello["serial"].(map[string]any)

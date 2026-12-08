@@ -110,40 +110,56 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board
 
 | # | 测试点 | 操作 | 预期 |
 |---|---|---|---|
-| U01 | 打开表单 | `ttypal launch` | 5 个配置页、说明面板、会话列表和按钮行显示正常 |
+| U01 | 打开表单 | `ttypal launch` | 5 个配置页（本地/远程/Bridge/配对/高级）、说明面板、会话列表和按钮行显示正常 |
 | U02 | 选择端口 | 方向键/鼠标切换 | 端口和 VID/PID 正确 |
 | U03 | 前台启动 | 启动方式=前台直通，F5 | 表单退出，同窗口进入 raw console |
 | U04 | 后台启动 | 启动方式=后台会话，F5 | 立即返回，`ttypal ls` 能看到会话 |
 | U05 | 设置持久化 | 修改后退出再打开 | 设置保留 |
-| U06 | bridge 字段 | 打开 bridge 开关 | relay/device/token/CA/share 可编辑 |
-| U07 | 远程字段 | 连接类型=远程设备 | 本地串口字段禁用，attach 字段启用 |
+| U06 | bridge 字段 | 进入 Bridge 发布页 | 串口/连接档案/platform 下拉/endpoint/share/启动方式可编辑；平台来自 relay publish 权限 |
+| U07 | 远程字段 | 进入远程连接页 | connection/platform/endpoint/启动方式可编辑 |
 | U08 | 会话列表 | 开一个前台和一个 headless 会话 | 两条都显示，2 秒内刷新 |
 | U09 | 停止会话 | 点选一行后 F9，确认 | 会话退出，列表刷新 |
 | U10 | 鼠标 | 点击导航、字段、按钮 | 操作与键盘一致 |
-| U11 | 小终端 | 80x24 下打开 | 主要字段和按钮仍可操作 |
+| U11 | 小终端 | 80x24 下打开 | 主要字段和按钮仍可操作；内容超出时右侧显示滚动条 |
 | U12 | 不适用页 | client 模式点进“远程连接”页，Enter 后连续 Tab | 不崩溃，页面标题提示“此页不生效” |
 | U13 | 外部信号 | 运行中 `kill <pid>`（SIGTERM） | 进程退出，终端恢复（`stty -a` 正常、鼠标上报关闭） |
 | U14 | 命令面板常显 | 修改任意参数 | 底部“当前命令”在 2 秒内更新，切页后立即更新 |
-| U15 | 复制命令 | 按 F7 | 剪贴板收到完整命令（含 export）；无工具时尝试 OSC 52 |
+| U15 | 复制命令 | 按 F7 | 剪贴板收到完整命令（使用 --connection，不含 token）；无工具时尝试 OSC 52 |
+| U16 | 配对 | 配对页粘贴邀请码，点“导入配对码” | connections.toml 出现对应档案，下拉框可选 |
+| U17 | 多个配对 | 同一会话连续导入两个邀请码 | 两个档案都存在，bridge/attach 下拉框都能选择 |
+| U18 | 选择档案 | 远程页/bridge 页切换 connection | 当前命令预览使用对应 `--connection` |
+| U19 | 自动发现 | 打开远程连接页（relay 上有在线空闲 bridge） | 平台/Endpoint 下拉框自动出现可选值 |
+| U21 | 按页启动 | 本地页 F5 / 远程页 F5 / Bridge 页 F5 | 分别启动 client / attach / client --bridge，不需要先选连接类型 |
+| U24 | 各页会话名 | 在本地/远程/Bridge 页分别设置会话名并启动 | 启动命令各自带对应的 `--session`，互不覆盖 |
+| U25 | 滚动条 | 缩小终端或打开字段较多的“高级”页 | 右侧出现滚动条，焦点移动时滚动块跟随 |
+| U26 | 鼠标拖动滚动条 | 拖动滚动条滑块/点击轨道 | 表单跟随滚动，字段焦点移动到对应位置 |
+| U22 | 串口跨页同步 | 本地页改串口/波特率，切到 Bridge 页 | Bridge 页显示同一串口和波特率 |
+| U23 | bridge 平台自动发现 | 选择 tester 档案 | 平台下拉自动出现 `tester-01`，无需手输 |
+| U20 | 刷新设备 | 在 bridge 上线前后点“刷新可选设备” | 在线空闲 endpoint 出现，离线/busy 不出现 |
 
 ## 远程串口
 
-前提：relay 证书可用，bridge 和 attach 各有一份 token。
+前提：relay 证书可用，`tokens.toml` 里有 publish/consume 凭证，或已用 `ttypal pair` 导入邀请码。
 
 | # | 测试点 | 操作 | 预期 |
 |---|---|---|---|
 | R01 | relay 启动 | `ttypal relay --config relay.toml` | 监听 TLS 端口 |
-| R02 | bridge 上线 | `ttypal bridge --config ttypal-bridge.toml` | relay 记录 bridge connected |
-| R03 | attach 读写 | `ttypal attach --relay ... --device ... --token ... --mode rw` | 收到板子输出，可发送命令 |
+| R02 | bridge 上线 | `ttypal bridge lab-pc --endpoint sv15` 或 `--config` | relay 记录 bridge connected |
+| R03 | attach 读写 | `ttypal attach lab-pc/sv15 --mode rw` | 收到板子输出，可发送命令 |
 | R04 | 历史回放 | attach 前板子已有输出，attach 不带输入 | 先看到历史 |
 | R05 | 断线重连 | 停 relay 再启动 | bridge 重连，attach 恢复，GAP 可见 |
 | R06 | bridge 重启 | 重启 bridge | boot_id 变化，客户端重置并回放，不把断档当连续 |
 | R07 | 只读 | `--mode ro` 后发送 | 本地拒绝，relay 记录 read_only |
-| R08 | 未知设备 | attach 一个不存在的 device id | 立即 `not_found`，不无限重试 |
-| R09 | busy | 两个客户端 attach 同一设备 | 第二个返回 busy |
+| R08 | 未知 endpoint | attach 一个未上线的 endpoint | `offline`，可重试 |
+| R09 | busy | 两个客户端 attach 同一 endpoint | 第二个返回 busy |
 | R10 | bridge 离线 | `ttypal ctl -S board bridge off` 后 attach | `offline` |
 | R11 | 运行时开启 | `ttypal ctl -S board bridge on ...` | relay 记录连接，attach 可用 |
 | R12 | 租约 | 写租约过期/撤销 | 会话降级为只读并显示标记 |
+| R13 | 同平台多 endpoint | 两个 bridge 进程发布 sv15/sv16 | 两个都可以同时在线和 attach |
+| R14 | 自由命名 | `ttypal bridge lab-pc --endpoint my-board` | 不需要 relay 预注册名称 |
+| R15 | 权限拒绝 | 用只有 consume 的凭证执行 bridge | relay 返回 `not_allowed` |
+| R16 | 邀请码 | `relay invite` 后 `pair`，再 `bridge`/`attach` | 不需要再输入 relay/token/CA |
+| R17 | 同机双角色 | 同一台机器同时跑 bridge 和 attach | 两个进程互不冲突 |
 
 ## 串口吞吐
 

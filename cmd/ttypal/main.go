@@ -2,7 +2,7 @@
 // bridge/relay binary.
 //
 //	ttypal bridge  --config bridge.toml
-//	ttypal client  --relay tls://host:7443 --device tester-01/sv15
+//	ttypal attach  lab-pc/sv15
 //	ttypal relay   --config relay.toml          (Linux only)
 package main
 
@@ -44,6 +44,8 @@ func main() {
 		code = app.RunClient(os.Args[2:], os.Stdout, os.Stderr)
 	case "attach":
 		code = app.RunAttach(os.Args[2:], os.Stdout, os.Stderr)
+	case "pair":
+		code = app.RunPair(os.Args[2:], os.Stdout, os.Stderr)
 	case "relay":
 		code = app.RunRelay(os.Args[2:], os.Stdout, os.Stderr)
 	case "launch":
@@ -73,9 +75,10 @@ func usage() {
 
 Usage:
   ttypal client [flags]   open a local serial session (follow/raw/log/bridge)
-  ttypal attach [flags]   attach to a remote device through a relay
+  ttypal attach [flags]   attach to a remote endpoint through a relay
   ttypal bridge [flags]   expose a local serial port through a relay
-  ttypal relay [flags]    run the relay (Linux only)
+  ttypal pair [flags]     import a ttypal://pair/... invite
+  ttypal relay [flags]    run the relay (Linux only); "relay invite" mints a pairing URL
   ttypal launch [flags]   open the local launcher UI
   ttypal send [flags] CMD send a command to a running session
   ttypal tail [flags]     follow a running session's log

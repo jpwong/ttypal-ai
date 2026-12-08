@@ -4,9 +4,10 @@
 
 ```text
 ttypal client [flags]   local serial session (raw console, headless, log, bridge)
-ttypal attach [flags]   remote device through a relay
+ttypal attach [flags]   remote endpoint through a relay
 ttypal bridge [flags]   expose a local serial port through a relay
-ttypal relay [flags]    run the relay (Linux)
+ttypal pair [flags]     import a ttypal://pair/... invite
+ttypal relay [flags]    run the relay (Linux); relay invite mints a pairing URL
 ttypal launch [flags]   launcher form that hands the window to the raw console
 ttypal send [flags] CMD send a command to a running session
 ttypal tail [flags]     follow a running session's log
@@ -42,13 +43,13 @@ example configs and a disabled relay unit.
 ## Sessions
 
 A session is one process that owns a byte source. The name defaults to the
-sanitized port or device id:
+sanitized port or `platform/endpoint`:
 
 | Source | Default session |
 |---|---|
 | `/dev/ttyUSB0` | `_dev_ttyUSB0` |
 | `COM5` | `COM5` |
-| `tester-01/sv15` | `tester-01_sv15` |
+| `lab-pc/sv15` | `lab-pc_sv15` |
 
 Choose a name explicitly with `--session`. One process owns a port; a second
 foreground client on the same port retries the open in the background, so check
@@ -190,7 +191,7 @@ Default log directories:
 ## Control API
 
 One JSON request line, one JSON response line. The endpoint and token are in the
-session discovery file. CLI commands take `-S <session>` or `-b <profile>`:
+session discovery file. CLI commands take `-S <session>` (or omit it when exactly one session is live):
 
 ```bash
 ttypal status -S _dev_ttyUSB0
@@ -198,7 +199,7 @@ ttypal send   -S _dev_ttyUSB0 --wait --prompt '# ' 'uname -a'
 ttypal send   -S _dev_ttyUSB0 --expect 'login:' 'root'
 ttypal tail   -S _dev_ttyUSB0 --last 4096
 ttypal ctl    -S _dev_ttyUSB0 bridge on --relay tls://relay:7443 \
-  --device tester-01/sv15 --token "$TTYPAL_BRIDGE_TOKEN"
+  --platform lab-pc --endpoint sv15 --token "$TTYPAL_BRIDGE_TOKEN"
 ttypal ctl    -S _dev_ttyUSB0 share ro
 ```
 
@@ -211,7 +212,7 @@ ttypal ctl    -S _dev_ttyUSB0 share ro
 {"cmd":"expect_send_wait","data":"uname -a","expect":"login:","prompt":"# "}
 {"cmd":"probe","timeout":2}
 {"cmd":"status"}
-{"cmd":"bridge","action":"on","relay":"tls://relay:7443","device_id":"tester-01/sv15","token":"..."}
+{"cmd":"bridge","action":"on","relay":"tls://relay:7443","platform_id":"lab-pc","endpoint_id":"sv15","token":"..."}
 {"cmd":"share","mode":"ro"}
 {"cmd":"log"}
 ```
@@ -241,53 +242,103 @@ Stable codes: `bad_request`, `unknown_command`, `unauthorized`, `write_error`,
 - The Windows loopback TCP endpoint requires the per-session token.
 - If a session log can contain secrets, restrict the log directory.
 
+## Pairing
+
+An invite contains only the relay URL, a CA bundle, a credential token and a
+profile name. Permissions stay on the relay.
+
+```bash
+# On the relay host: print one invite for a credential in tokens.toml
+ttypal relay invite --config /etc/ttypal/relay.toml --credential lab-pc
+
+# On the tester/developer PC: import it once
+ttypal pair 'ttypal://pair/...'
+ttypal pair --file invite.txt
+ttypal pair --name work --force 'ttypal://pair/...'
+```
+
+`pair` writes `~/.config/ttypal/connections.toml` (Windows
+`%APPDATA%\ttypal\connections.toml`) with mode `0600` and stores the CA next to
+it. Use `TTYPAL_CONNECTIONS` or `--connections` to choose another path.
+
+The launcher has the same flow: open the 配对 page, paste an invite, click
+导入配对码, and repeat for additional invites. The 远程连接 and Bridge 发布
+pages then offer every profile in a dropdown.
+
+After pairing, a profile only needs the command:
+
+```bash
+ttypal bridge lab-pc --endpoint sv15
+ttypal attach lab-pc/sv15
+```
+
+One invite works for both commands if the relay credential has both publish and
+consume scopes. It carries no role and no endpoint list.
+
 ## Bridge
 
-The bridge opens a local port and connects **outbound** to a relay, so the
-tester PC needs no inbound port.
+The bridge opens one local port and connects **outbound** to a relay, so the
+tester PC needs no inbound port. One process owns one endpoint; run several
+processes to publish several ports from the same host.
 
 ```bash
 cp ttypal-bridge.toml.example ttypal-bridge.toml
-# fill relay.url, token and device_id
+# fill platform.id, endpoint.id, relay.url and token
 
 export TTYPAL_BRIDGE_TOKEN=...   # preferred over a plaintext token
 ttypal bridge --config ttypal-bridge.toml --port COM5 --baud 1500000
+
+# Or use a paired connection profile
+ttypal bridge lab-pc --endpoint sv15
+ttypal bridge lab-pc/sv15
 ```
 
 Lookup order: `--config`, then `ttypal-bridge.toml` next to the executable, then
 `%PROGRAMDATA%\ttypal\bridge.toml` on Windows.
 
-`--diagnose` prints the resolved config path, serial settings, ports and
-auto-selection without connecting, and exits non-zero when the configuration is
-unusable.
+`--diagnose` prints the resolved config path, platform/endpoint, serial settings,
+ports and auto-selection without connecting, and exits non-zero when the
+configuration is unusable.
+
+In the launcher, selecting a bridge profile reads its `publish` scopes from the
+relay and fills the platform dropdown automatically. The endpoint name is still
+chosen by the bridge; the relay only requires that the credential may publish
+under that platform and that the name is unused:
+
+```bash
+ttypal bridge lab-pc --endpoint my-board --port auto
+```
 
 The bridge can also be started from a running client:
 
 ```bash
 ttypal client --port COM5 --bridge \
   --bridge-relay tls://relay:7443 \
-  --bridge-device tester-01/sv15 \
+  --bridge-platform lab-pc --bridge-endpoint sv15 \
   --bridge-token "$TTYPAL_BRIDGE_TOKEN"
 ```
 
 ## Attach
 
 ```bash
+ttypal attach lab-pc/sv15
+ttypal attach --connection lab-pc --endpoint sv15
 ttypal attach --relay tls://relay.example:7443 \
-  --device tester-01/sv15 --token "$TTYPAL_REMOTE_TOKEN" --mode rw
+  --platform lab-pc --endpoint sv15 --token "$TTYPAL_REMOTE_TOKEN" --mode rw
 
 ttypal attach ... --raw        # force the raw console, Ctrl-] quits
 ttypal attach ... --headless   # detached background attachment
 ttypal attach ... --last-n 1048576
 ```
 
-`--token` falls back to `$TTYPAL_REMOTE_TOKEN`. In a terminal the attachment
+`--token` falls back to `$TTYPAL_REMOTE_TOKEN`. When `--platform` is omitted, the
+connection profile name is used as the platform. In a terminal the attachment
 uses the same raw console as a local session, and the local control API works
 exactly as for a local port:
 
 ```bash
-ttypal send -S tester-01_sv15 --wait --prompt '# ' 'uname -a'
-ttypal tail -S tester-01_sv15
+ttypal send -S lab-pc_sv15 --wait --prompt '# ' 'uname -a'
+ttypal tail -S lab-pc_sv15
 ```
 
 `attach` replays history (`from_seq` / `last_n`) and then follows live data.
@@ -296,21 +347,36 @@ locally and at the relay; a revoked write lease downgrades the session to
 read-only with a visible marker. Gap, serial-status and relay-error markers are
 written to the session log and the raw console.
 
+In the launcher, the 远程连接 page reads the relay's LIST response and offers
+online, idle platforms and endpoints in dropdowns; use 刷新可选设备 to refresh
+after a bridge comes online. Each endpoint is a separate process. Attach to
+several endpoints by running several attaches:
+
+```bash
+ttypal attach lab-pc/sv15 --headless
+ttypal attach lab-pc/sv16 --headless
+```
+
 ## Relay (Linux)
 
 ```bash
 ttypal relay --config /etc/ttypal/relay.toml --diagnose
 ttypal relay --config /etc/ttypal/relay.toml
+ttypal relay invite --config /etc/ttypal/relay.toml --credential lab-pc
 ```
 
 TLS is mandatory. Tokens are plaintext in `tokens.toml` and must be `0600`; the
 relay warns at startup when the file is group/other readable.
 
-The relay enforces per-device tokens, `rw`/`ro` ACLs, one client per device, a
-write lease with expiry, replay orchestration, control-frame priority, queue
-limits, heartbeat deadlines and audit logging. See
+The relay enforces credential publish/consume scopes, one bridge and one client
+per endpoint, a write lease with expiry, replay orchestration, control-frame
+priority, queue limits, heartbeat deadlines and audit logging. See
 [remote-serial-design.md](remote-serial-design.md) and
 `relay.toml.example` / `tokens.toml.example`.
+
+`relay invite` reads `[server].public_url` (or `--url`) and embeds
+`[server].ca_file` (or `--ca`; defaults to the TLS certificate). It does not
+modify `tokens.toml`.
 
 For local tests, generate a development CA:
 
@@ -337,11 +403,16 @@ the status line and the action buttons.
 
 | Page | What it configures |
 |---|---|
-| 启动方式 | 前台直通 / 后台会话, duration, control API |
-| 本地串口 | port, manual port, baud, VID/PID/serial auto-selection |
-| 远程连接 | attach relay, device, token, CA, rw/ro |
-| 会话与日志 | session name, profile, log dir, rotation, retention, timestamps, replay |
-| Bridge 发布 | publish the port to a relay: relay, device, token, CA, share rw/ro |
+| 本地串口 | session name, port, manual port, baud, VID/PID/serial, foreground/headless |
+| 远程连接 | session name, paired profile, platform, endpoint, rw/ro, foreground/headless |
+| Bridge 发布 | session name, serial port, paired profile, publishable platform, endpoint, share, foreground/headless |
+| 配对 | paste one or more `ttypal://pair/...` invites and store them as profiles |
+| 高级 | run duration, control API, logs, replay |
+
+There is no separate start page. Pressing F5 starts the mode of the page you are
+on: 本地串口 starts `ttypal client`, 远程连接 starts `ttypal attach`, and
+Bridge 发布 starts `ttypal client --bridge`. 配对 and 高级 do not start a
+session.
 
 Every page has a **说明** panel that explains the modes in plain language, so a
 new user can tell the difference between a foreground raw console and a
@@ -375,30 +446,34 @@ a row and press `F9` (or click 停止选中) to stop it.
 ### Current command
 
 The panel titled 当前命令 (above the status line) always shows the shell command
-assembled from the current form, one `export` line per token plus the
-`ttypal client` / `ttypal attach` invocation. It refreshes after a page switch,
-when leaving a form and every two seconds, so it tracks edits without a separate
-page.
+assembled from the current form. It uses `--connection` for paired profiles, so
+tokens and CA paths are not put on the command line. It refreshes after a page
+switch, when leaving a form and every two seconds, so it tracks edits without a
+separate page.
 
-`F7` copies the complete command (including the `export` lines) through
-`wl-copy`, `xclip`, `xsel`, `pbcopy` or `clip`, falling back to the OSC 52
-terminal clipboard. Long commands wrap; click the panel and scroll if the
-visible rows are not enough, and F7 always copies the full text. Tokens are
-included, so a pasted command is immediately reusable but will land in the
-shell history.
+When a form is taller than the page, a scrollbar appears on the right edge and
+moves as keyboard focus moves between fields.
+
+`F7` copies the complete command through `wl-copy`, `xclip`, `xsel`, `pbcopy` or
+`clip`, falling back to the OSC 52 terminal clipboard. Long commands wrap; click
+the panel and scroll if the visible rows are not enough, and F7 always copies the
+full text.
 
 ### Starting
 
-`启动 (F5)` uses the 启动方式 dropdown: `前台直通` starts the raw console,
-`后台会话` starts a detached `--headless` session and returns. `后台启动`
-forces the second mode regardless of the dropdown.
+`启动 (F5)` starts the mode of the active page. Each mode page has its own
+`启动方式` dropdown: `前台直通` starts the raw console, `后台会话` starts a
+detached `--headless` session and returns. `后台启动` forces headless.
 
 On POSIX the launcher replaces itself with `ttypal client` / `ttypal attach`, so
 `Ctrl-]` returns to the shell exactly as if the client had been started by hand.
-On Windows it waits for the client and returns its exit code. Settings and
-tokens persist in `%APPDATA%\ttypal\launcher.json` (`~/.config/ttypal` on
-POSIX), mode `0600`; prefer `TTYPAL_BRIDGE_TOKEN` / `TTYPAL_REMOTE_TOKEN` when
-the token must not sit on disk.
+On Windows it waits for the client and returns its exit code.
+
+Settings persist in `%APPDATA%\ttypal\launcher.json` (`~/.config/ttypal` on
+POSIX), mode `0600`. Tokens and CA files are **not** stored in the form: the
+launcher reads paired profiles from `connections.toml`. Use the 配对 page to
+import one or more invites; the 远程连接 and Bridge 发布 pages then offer the
+profiles in a dropdown.
 
 If `ttypal-launcher` is not installed next to `ttypal`, `ttypal launch` reports
 it and suggests running `ttypal-launcher` directly.
@@ -435,11 +510,12 @@ go run ./cmd/serialprobe --port COM5 --duration 15s --idle-timeout 2s \
 - Check that no other process owns the port (`lsof`, `fuser`).
 - Check `dmesg` for a disconnect.
 
-### Bridge shows `offline` or `not_found`
+### Attach shows `offline`, `busy` or `not_allowed`
 
-- `offline`: the bridge is not connected to the relay (check `bridge on`).
-- `not_found`: the device id is not in the relay token file (typo).
-- `busy`: another client holds the device lease.
+- `offline`: no bridge is connected for that endpoint (check `bridge on`).
+- `busy`: another client holds that endpoint's single client slot.
+- `not_allowed`: the relay credential has no consume scope for that endpoint.
+- `duplicate`: another bridge already owns that `(platform, endpoint)`.
 
 ### Binary output corrupts the terminal
 

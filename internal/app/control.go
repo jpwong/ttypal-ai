@@ -14,7 +14,6 @@ import (
 
 type controlFlags struct {
 	session  string
-	profile  string
 	socket   string
 	apiToken string
 	timeout  time.Duration
@@ -23,8 +22,6 @@ type controlFlags struct {
 func (c *controlFlags) add(fs *flag.FlagSet) {
 	fs.StringVar(&c.session, "session", "", "session name")
 	fs.StringVar(&c.session, "S", "", "session name (shorthand)")
-	fs.StringVar(&c.profile, "profile", "", "board profile")
-	fs.StringVar(&c.profile, "b", "", "board profile (shorthand)")
 	fs.StringVar(&c.socket, "socket", "", "explicit API endpoint (unix path or tcp://host:port)")
 	fs.StringVar(&c.apiToken, "api-token", "", "API token for a loopback TCP endpoint (default: from the session file)")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "request timeout")
@@ -34,7 +31,7 @@ func (c *controlFlags) client() (*api.Client, error) {
 	endpoint := c.socket
 	token := c.apiToken
 	if endpoint == "" {
-		info, err := api.LookupInfo(c.session, c.profile)
+		info, err := api.LookupInfo(c.session)
 		if err != nil {
 			return nil, err
 		}
@@ -87,8 +84,11 @@ func RunStatus(args []string, stdout, stderr io.Writer) int {
 			fmt.Sprintf("enabled=%v", br["enabled"]),
 			fmt.Sprintf("state=%v", br["state"]),
 		}
-		if v, ok := br["device_id"].(string); ok && v != "" {
-			parts = append(parts, "device="+v)
+		if v, ok := br["platform_id"].(string); ok && v != "" {
+			parts = append(parts, "platform="+v)
+		}
+		if v, ok := br["endpoint_id"].(string); ok && v != "" {
+			parts = append(parts, "endpoint="+v)
 		}
 		if v, ok := br["relay"].(string); ok && v != "" {
 			parts = append(parts, "relay="+v)
@@ -158,13 +158,12 @@ func RunSend(args []string, stdout, stderr io.Writer) int {
 
 // reorderCtlArgs lets flags appear after the subcommand:
 //
-//	ttypal ctl -S COM5 bridge on --relay ... --device ...
+//	ttypal ctl -S COM5 bridge on --relay ... --platform lab-pc --endpoint sv15 ...
 func reorderCtlArgs(args []string) []string {
 	valueFlags := map[string]bool{
 		"-S": true, "--session": true,
-		"-b": true, "--profile": true,
 		"--socket": true, "--timeout": true, "--api-token": true,
-		"--relay": true, "--device": true, "--token": true, "--ca": true,
+		"--relay": true, "--platform": true, "--endpoint": true, "--token": true, "--ca": true,
 	}
 	var flags, positional []string
 	for i := 0; i < len(args); i++ {
@@ -193,8 +192,9 @@ func RunCtl(args []string, stdout, stderr io.Writer) int {
 	var flags controlFlags
 	flags.add(fs)
 	relay := fs.String("relay", "", "relay URL for bridge on")
-	device := fs.String("device", "", "device id for bridge on")
-	token := fs.String("token", "", "device token for bridge on")
+	platform := fs.String("platform", "", "platform id for bridge on")
+	endpoint := fs.String("endpoint", "", "endpoint id for bridge on")
+	token := fs.String("token", "", "relay token for bridge on")
 	caFile := fs.String("ca", "", "CA bundle for bridge on")
 	insecure := fs.Bool("insecure", false, "skip relay certificate verification (testing only)")
 	if err := fs.Parse(reorderCtlArgs(args)); err != nil {
@@ -222,8 +222,11 @@ func RunCtl(args []string, stdout, stderr io.Writer) int {
 			if *relay != "" {
 				req["relay"] = *relay
 			}
-			if *device != "" {
-				req["device_id"] = *device
+			if *platform != "" {
+				req["platform_id"] = *platform
+			}
+			if *endpoint != "" {
+				req["endpoint_id"] = *endpoint
 			}
 			if *token != "" {
 				req["token"] = *token

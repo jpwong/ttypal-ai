@@ -34,7 +34,6 @@ func SessionPath(name string) string {
 
 // SessionInfo is the JSON discovery record for a running session.
 type SessionInfo struct {
-	Profile  string `json:"profile"`
 	Port     string `json:"port"`
 	Baudrate int    `json:"baudrate"`
 	Socket   string `json:"socket"`

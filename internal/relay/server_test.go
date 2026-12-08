@@ -17,12 +17,28 @@ import (
 
 func testTokens() Tokens {
 	return Tokens{
-		Devices: map[string]DeviceACL{
-			"tester-01/sv15": {Token: "dev-token"},
-		},
-		Clients: map[string]ClientACL{
-			"alice": {Token: "alice-token", Devices: []string{"tester-01/*"}, Mode: "rw"},
-			"bob":   {Token: "bob-token", Devices: []string{"tester-01/*"}, Mode: "ro"},
+		Credentials: map[string]Credential{
+			"lab-pc": {
+				Token: "dev-token",
+				Publish: []Scope{
+					{Platform: "tester-01", Endpoints: []string{"*"}},
+				},
+				Consume: []Scope{
+					{Platform: "tester-01", Endpoints: []string{"*"}, Mode: "rw"},
+				},
+			},
+			"alice": {
+				Token: "alice-token",
+				Consume: []Scope{
+					{Platform: "tester-01", Endpoints: []string{"*"}, Mode: "rw"},
+				},
+			},
+			"bob": {
+				Token: "bob-token",
+				Consume: []Scope{
+					{Platform: "tester-01", Endpoints: []string{"*"}, Mode: "ro"},
+				},
+			},
 		},
 	}
 }
@@ -103,13 +119,24 @@ func recvType(t *testing.T, c net.Conn, want protocol.Type) protocol.Frame {
 	return f
 }
 
-func connectBridge(t *testing.T, addr, deviceID, token string) net.Conn {
+func decodeCode(t *testing.T, f protocol.Frame) string {
+	t.Helper()
+	var e struct {
+		Code string `json:"code"`
+	}
+	if err := f.DecodeJSON(&e); err != nil {
+		t.Fatalf("decode error payload: %v", err)
+	}
+	return e.Code
+}
+
+func connectBridge(t *testing.T, addr, platform, endpoint, token string) net.Conn {
 	t.Helper()
 	c := dial(t, addr)
 	sendJSONTo(t, c, protocol.Hello, map[string]any{
 		"protocol":       protocol.Version,
-		"role":           "bridge",
-		"device_id":      deviceID,
+		"platform_id":    platform,
+		"endpoint_id":    endpoint,
 		"token":          token,
 		"boot_id":        "boot-1",
 		"bridge_version": "test",
@@ -120,32 +147,30 @@ func connectBridge(t *testing.T, addr, deviceID, token string) net.Conn {
 	return c
 }
 
-func attachClient(t *testing.T, addr, deviceID, token, mode string) (net.Conn, protocol.Frame) {
+func attachClient(t *testing.T, addr, platform, endpoint, token, mode string) (net.Conn, protocol.Frame) {
 	t.Helper()
 	c := dial(t, addr)
 	sendJSONTo(t, c, protocol.Attach, map[string]any{
-		"protocol":  protocol.Version,
-		"role":      "client",
-		"device_id": deviceID,
-		"token":     token,
-		"mode":      mode,
-		"from_seq":  0,
-		"client":    "test",
+		"protocol":    protocol.Version,
+		"platform_id": platform,
+		"endpoint_id": endpoint,
+		"token":       token,
+		"mode":        mode,
+		"from_seq":    0,
+		"client":      "test",
 	})
 	return c, recv(t, c)
 }
 
 func TestEndToEndForwarding(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
-	bridge := connectBridge(t, addr, "tester-01/sv15", "dev-token")
+	bridge := connectBridge(t, addr, "tester-01", "sv15", "dev-token")
 
-	client, ack := attachClient(t, addr, "tester-01/sv15", "alice-token", "rw")
+	client, ack := attachClient(t, addr, "tester-01", "sv15", "alice-token", "rw")
 	if ack.Type != protocol.AttachAck {
 		t.Fatalf("attach response = %s payload=%s", ack.Type, ack.Payload)
 	}
-	if v := recvType(t, bridge, protocol.ReplayReq); v.Type != protocol.ReplayReq {
-		t.Fatal("missing replay request")
-	}
+	recvType(t, bridge, protocol.ReplayReq)
 	recvType(t, bridge, protocol.StreamStart)
 
 	// bridge -> relay -> client
@@ -177,90 +202,143 @@ func TestEndToEndForwarding(t *testing.T) {
 
 func TestBusySecondClient(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
-	bridge := connectBridge(t, addr, "tester-01/sv15", "dev-token")
-	_, ack := attachClient(t, addr, "tester-01/sv15", "alice-token", "rw")
+	bridge := connectBridge(t, addr, "tester-01", "sv15", "dev-token")
+	_, ack := attachClient(t, addr, "tester-01", "sv15", "alice-token", "rw")
 	if ack.Type != protocol.AttachAck {
 		t.Fatalf("first attach = %s", ack.Type)
 	}
 	recvType(t, bridge, protocol.ReplayReq)
 	recvType(t, bridge, protocol.StreamStart)
 
-	_, second := attachClient(t, addr, "tester-01/sv15", "bob-token", "ro")
+	_, second := attachClient(t, addr, "tester-01", "sv15", "bob-token", "ro")
 	if second.Type != protocol.AttachErr {
 		t.Fatalf("second attach = %s, want ATTACH_ERR", second.Type)
 	}
-	var e struct {
-		Code string `json:"code"`
-	}
-	_ = second.DecodeJSON(&e)
-	if e.Code != "busy" {
-		t.Fatalf("code = %q, want busy", e.Code)
+	if code := decodeCode(t, second); code != "busy" {
+		t.Fatalf("code = %q, want busy", code)
 	}
 }
 
 func TestAuthAndOfflineErrors(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
 
-	// Bad device token.
+	// Bad bridge token.
 	bad := dial(t, addr)
 	sendJSONTo(t, bad, protocol.Hello, map[string]any{
-		"protocol": protocol.Version, "role": "bridge",
-		"device_id": "tester-01/sv15", "token": "wrong",
+		"protocol": protocol.Version, "platform_id": "tester-01", "endpoint_id": "sv15", "token": "wrong",
 	})
-	f := recvType(t, bad, protocol.HelloErr)
-	var e struct {
-		Code string `json:"code"`
-	}
-	_ = f.DecodeJSON(&e)
-	if e.Code != "auth" {
-		t.Fatalf("hello error code = %q", e.Code)
+	if code := decodeCode(t, recvType(t, bad, protocol.HelloErr)); code != "auth" {
+		t.Fatalf("hello error code = %q", code)
 	}
 
-	// Offline device.
-	_, offline := attachClient(t, addr, "tester-01/sv15", "alice-token", "rw")
+	// Offline endpoint (free endpoint naming: a valid name that no bridge owns).
+	_, offline := attachClient(t, addr, "tester-01", "sv15", "alice-token", "rw")
 	if offline.Type != protocol.AttachErr {
 		t.Fatalf("offline attach = %s", offline.Type)
 	}
+	if code := decodeCode(t, offline); code != "offline" {
+		t.Fatalf("offline code = %q", code)
+	}
 
-	// Read-only token asking for rw.
-	connectBridge(t, addr, "tester-01/sv15", "dev-token")
-	_, ro := attachClient(t, addr, "tester-01/sv15", "bob-token", "rw")
+	// Read-only credential asking for rw.
+	connectBridge(t, addr, "tester-01", "sv15", "dev-token")
+	_, ro := attachClient(t, addr, "tester-01", "sv15", "bob-token", "rw")
 	if ro.Type != protocol.AttachErr {
 		t.Fatalf("ro attach = %s", ro.Type)
 	}
-	_ = ro.DecodeJSON(&e)
-	if e.Code != "read_only" {
-		t.Fatalf("ro code = %q", e.Code)
+	if code := decodeCode(t, ro); code != "read_only" {
+		t.Fatalf("ro code = %q", code)
 	}
 
 	// Bad client token.
-	_, badClient := attachClient(t, addr, "tester-01/sv15", "nope", "rw")
+	_, badClient := attachClient(t, addr, "tester-01", "sv15", "nope", "rw")
 	if badClient.Type != protocol.AttachErr {
 		t.Fatalf("bad client attach = %s", badClient.Type)
 	}
 }
 
-func TestListDevices(t *testing.T) {
+func TestPublishScopeDenied(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
-	connectBridge(t, addr, "tester-01/sv15", "dev-token")
+	c := dial(t, addr)
+	// alice may consume but not publish.
+	sendJSONTo(t, c, protocol.Hello, map[string]any{
+		"protocol": protocol.Version, "platform_id": "tester-01", "endpoint_id": "sv15", "token": "alice-token",
+	})
+	f := recvType(t, c, protocol.HelloErr)
+	if code := decodeCode(t, f); code != "not_allowed" {
+		t.Fatalf("code = %q, want not_allowed", code)
+	}
+}
+
+func TestConsumeScopeDenied(t *testing.T) {
+	toks := testTokens()
+	toks.Credentials["carol"] = Credential{
+		Token: "carol-token",
+		Consume: []Scope{
+			{Platform: "other", Endpoints: []string{"*"}, Mode: "rw"},
+		},
+	}
+	addr := startServer(t, testConfig(), toks)
+	connectBridge(t, addr, "tester-01", "sv15", "dev-token")
+
+	_, resp := attachClient(t, addr, "tester-01", "sv15", "carol-token", "rw")
+	if resp.Type != protocol.AttachErr {
+		t.Fatalf("attach = %s, want ATTACH_ERR", resp.Type)
+	}
+	if code := decodeCode(t, resp); code != "not_allowed" {
+		t.Fatalf("code = %q, want not_allowed", code)
+	}
+}
+
+func TestListEndpoints(t *testing.T) {
+	addr := startServer(t, testConfig(), testTokens())
+	connectBridge(t, addr, "tester-01", "sv15", "dev-token")
+	connectBridge(t, addr, "tester-01", "sv16", "dev-token")
 
 	c := dial(t, addr)
 	sendJSONTo(t, c, protocol.ListReq, map[string]any{
 		"protocol": protocol.Version, "token": "alice-token",
 	})
 	f := recvType(t, c, protocol.ListResp)
-	var resp struct {
-		Devices []struct {
-			DeviceID string `json:"device_id"`
-			Online   bool   `json:"online"`
-			Busy     bool   `json:"busy"`
-		} `json:"devices"`
-	}
+	var resp protocol.ListResponse
 	if err := f.DecodeJSON(&resp); err != nil {
 		t.Fatal(err)
 	}
-	if len(resp.Devices) != 1 || resp.Devices[0].DeviceID != "tester-01/sv15" || !resp.Devices[0].Online || resp.Devices[0].Busy {
-		t.Fatalf("list response = %+v", resp)
+	if resp.Credential != "alice" {
+		t.Fatalf("credential = %q", resp.Credential)
+	}
+	if len(resp.Platforms) != 1 || resp.Platforms[0].PlatformID != "tester-01" {
+		t.Fatalf("platforms = %+v", resp.Platforms)
+	}
+	eps := resp.Platforms[0].Endpoints
+	if len(eps) != 2 || eps[0].EndpointID != "sv15" || eps[1].EndpointID != "sv16" {
+		t.Fatalf("endpoints = %+v", eps)
+	}
+	if !eps[0].Online || eps[0].Busy || !eps[1].Online || eps[1].Busy {
+		t.Fatalf("endpoint state = %+v", eps)
+	}
+}
+
+func TestListFiltersByScope(t *testing.T) {
+	toks := testTokens()
+	toks.Credentials["eve"] = Credential{
+		Token: "eve-token",
+		Consume: []Scope{
+			{Platform: "other", Endpoints: []string{"*"}, Mode: "ro"},
+		},
+	}
+	addr := startServer(t, testConfig(), toks)
+	connectBridge(t, addr, "tester-01", "sv15", "dev-token")
+
+	c := dial(t, addr)
+	sendJSONTo(t, c, protocol.ListReq, map[string]any{"protocol": protocol.Version, "token": "eve-token"})
+	f := recvType(t, c, protocol.ListResp)
+	var resp protocol.ListResponse
+	if err := f.DecodeJSON(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Platforms) != 0 {
+		t.Fatalf("platforms = %+v, want none", resp.Platforms)
 	}
 }
 
@@ -268,8 +346,8 @@ func TestLeaseExpires(t *testing.T) {
 	cfg := testConfig()
 	cfg.Limits.LeaseTTLS = 1
 	addr := startServer(t, cfg, testTokens())
-	bridge := connectBridge(t, addr, "tester-01/sv15", "dev-token")
-	client, ack := attachClient(t, addr, "tester-01/sv15", "alice-token", "rw")
+	bridge := connectBridge(t, addr, "tester-01", "sv15", "dev-token")
+	client, ack := attachClient(t, addr, "tester-01", "sv15", "alice-token", "rw")
 	if ack.Type != protocol.AttachAck {
 		t.Fatalf("attach = %s", ack.Type)
 	}
@@ -281,12 +359,8 @@ func TestLeaseExpires(t *testing.T) {
 	if f.Type != protocol.Error {
 		t.Fatalf("expected lease error, got %s", f.Type)
 	}
-	var e struct {
-		Code string `json:"code"`
-	}
-	_ = f.DecodeJSON(&e)
-	if e.Code != "lease_expired" {
-		t.Fatalf("code = %q", e.Code)
+	if code := decodeCode(t, f); code != "lease_expired" {
+		t.Fatalf("code = %q", code)
 	}
 
 	// Further TX is rejected.
@@ -295,23 +369,29 @@ func TestLeaseExpires(t *testing.T) {
 	if f.Type != protocol.Error {
 		t.Fatalf("expected read_only error, got %s", f.Type)
 	}
-	_ = f.DecodeJSON(&e)
-	if e.Code != "read_only" {
-		t.Fatalf("code = %q", e.Code)
+	if code := decodeCode(t, f); code != "read_only" {
+		t.Fatalf("code = %q", code)
 	}
 }
 
-func TestTokenACL(t *testing.T) {
+func TestCredentialScopes(t *testing.T) {
 	toks := testTokens()
-	_, alice, ok := toks.ClientAuth("alice-token")
-	if !ok || !alice.Allows("tester-01/sv15") || alice.Allows("tester-02/sv15") {
-		t.Fatalf("alice ACL wrong: %+v", alice)
+	_, bridge, ok := toks.Auth("dev-token")
+	if !ok || !bridge.CanPublish("tester-01", "sv15") || !bridge.CanPublish("tester-01", "anything") {
+		t.Fatalf("bridge scopes wrong: %+v", bridge)
 	}
-	if !alice.AllowsMode("rw") || !alice.AllowsMode("ro") {
-		t.Fatal("alice should allow rw and ro")
+	if !bridge.CanConsume("tester-01", "sv15", "rw") || !bridge.CanConsume("tester-01", "sv15", "ro") {
+		t.Fatal("bridge should allow rw and ro consume")
 	}
-	_, bob, ok := toks.ClientAuth("bob-token")
-	if !ok || bob.AllowsMode("rw") || !bob.AllowsMode("ro") {
+	_, alice, ok := toks.Auth("alice-token")
+	if !ok || alice.CanPublish("tester-01", "sv15") {
+		t.Fatalf("alice must not publish: %+v", alice)
+	}
+	if !alice.CanConsume("tester-01", "sv15", "rw") {
+		t.Fatal("alice should allow rw consume")
+	}
+	_, bob, ok := toks.Auth("bob-token")
+	if !ok || bob.CanConsume("tester-01", "sv15", "rw") || !bob.CanConsume("tester-01", "sv15", "ro") {
 		t.Fatal("bob should be ro only")
 	}
 }
@@ -333,18 +413,17 @@ func TestRelayConfigValidation(t *testing.T) {
 }
 
 func TestListResponseJSON(t *testing.T) {
-	// Guards against accidentally encoding zero values differently.
-	raw, _ := json.Marshal(map[string]any{"devices": []any{}})
-	if string(raw) != `{"devices":[]}` {
+	raw, _ := json.Marshal(protocol.ListResponse{Platforms: []protocol.PlatformInfo{}})
+	if string(raw) != `{"platforms":[]}` {
 		t.Fatalf("json = %s", raw)
 	}
 }
 
 func TestReadOnlyClientCannotWrite(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
-	bridge := connectBridge(t, addr, "tester-01/sv15", "dev-token")
+	bridge := connectBridge(t, addr, "tester-01", "sv15", "dev-token")
 
-	client, ack := attachClient(t, addr, "tester-01/sv15", "bob-token", "ro")
+	client, ack := attachClient(t, addr, "tester-01", "sv15", "bob-token", "ro")
 	if ack.Type != protocol.AttachAck {
 		t.Fatalf("attach = %s payload=%s", ack.Type, ack.Payload)
 	}
@@ -353,12 +432,8 @@ func TestReadOnlyClientCannotWrite(t *testing.T) {
 
 	sendFrame(t, client, protocol.Frame{Type: protocol.Tx, Payload: []byte("reboot\r")})
 	f := recvType(t, client, protocol.Error)
-	var e struct {
-		Code string `json:"code"`
-	}
-	_ = f.DecodeJSON(&e)
-	if e.Code != "read_only" {
-		t.Fatalf("code = %q, want read_only", e.Code)
+	if code := decodeCode(t, f); code != "read_only" {
+		t.Fatalf("code = %q, want read_only", code)
 	}
 	// The bridge must never see the TX.
 	_ = bridge.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
@@ -367,84 +442,45 @@ func TestReadOnlyClientCannotWrite(t *testing.T) {
 	}
 }
 
-func TestUnknownDeviceIsNotFound(t *testing.T) {
+func TestUnknownEndpointIsOffline(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
-	connectBridge(t, addr, "tester-01/sv15", "dev-token")
+	connectBridge(t, addr, "tester-01", "sv15", "dev-token")
 
-	_, resp := attachClient(t, addr, "tester-01/typo", "alice-token", "rw")
+	_, resp := attachClient(t, addr, "tester-01", "typo", "alice-token", "rw")
 	if resp.Type != protocol.AttachErr {
 		t.Fatalf("attach = %s, want ATTACH_ERR", resp.Type)
 	}
-	var e struct {
-		Code string `json:"code"`
-	}
-	_ = resp.DecodeJSON(&e)
-	if e.Code != "not_found" {
-		t.Fatalf("code = %q, want not_found", e.Code)
+	if code := decodeCode(t, resp); code != "offline" {
+		t.Fatalf("code = %q, want offline", code)
 	}
 }
 
-func TestDeviceClientAllowlist(t *testing.T) {
+func TestMissingConsumeModeIsReadOnly(t *testing.T) {
 	toks := Tokens{
-		Devices: map[string]DeviceACL{
-			"lab/1": {Token: "dev-token", Clients: []string{"alice"}},
-		},
-		Clients: map[string]ClientACL{
-			"alice": {Token: "alice-token", Devices: []string{"*/*"}, Mode: "rw"},
-			"bob":   {Token: "bob-token", Devices: []string{"*/*"}, Mode: "rw"},
+		Credentials: map[string]Credential{
+			"lab-pc": {Token: "dev-token", Publish: []Scope{{Platform: "lab", Endpoints: []string{"*"}}}},
+			"carol":  {Token: "carol-token", Consume: []Scope{{Platform: "lab", Endpoints: []string{"*"}}}},
 		},
 	}
 	addr := startServer(t, testConfig(), toks)
-	connectBridge(t, addr, "lab/1", "dev-token")
+	connectBridge(t, addr, "lab", "one", "dev-token")
 
-	_, denied := attachClient(t, addr, "lab/1", "bob-token", "rw")
-	if denied.Type != protocol.AttachErr {
-		t.Fatalf("bob attach = %s, want ATTACH_ERR", denied.Type)
-	}
-	var e struct {
-		Code string `json:"code"`
-	}
-	_ = denied.DecodeJSON(&e)
-	if e.Code != "auth" {
-		t.Fatalf("bob code = %q, want auth", e.Code)
-	}
-
-	_, ok := attachClient(t, addr, "lab/1", "alice-token", "rw")
-	if ok.Type != protocol.AttachAck {
-		t.Fatalf("alice attach = %s payload=%s", ok.Type, ok.Payload)
-	}
-}
-
-func TestMissingACLModeIsReadOnly(t *testing.T) {
-	toks := Tokens{
-		Devices: map[string]DeviceACL{"lab/1": {Token: "dev-token"}},
-		Clients: map[string]ClientACL{
-			"carol": {Token: "carol-token", Devices: []string{"lab/*"}},
-		},
-	}
-	addr := startServer(t, testConfig(), toks)
-	connectBridge(t, addr, "lab/1", "dev-token")
-
-	_, denied := attachClient(t, addr, "lab/1", "carol-token", "rw")
+	_, denied := attachClient(t, addr, "lab", "one", "carol-token", "rw")
 	if denied.Type != protocol.AttachErr {
 		t.Fatalf("attach = %s, want ATTACH_ERR", denied.Type)
 	}
-	var e struct {
-		Code string `json:"code"`
+	if code := decodeCode(t, denied); code != "read_only" {
+		t.Fatalf("code = %q, want read_only", code)
 	}
-	_ = denied.DecodeJSON(&e)
-	if e.Code != "read_only" {
-		t.Fatalf("code = %q, want read_only", e.Code)
-	}
-	if _, ack := attachClient(t, addr, "lab/1", "carol-token", "ro"); ack.Type != protocol.AttachAck {
+	if _, ack := attachClient(t, addr, "lab", "one", "carol-token", "ro"); ack.Type != protocol.AttachAck {
 		t.Fatalf("ro attach = %s payload=%s", ack.Type, ack.Payload)
 	}
 }
 
 func TestBridgeErrorForwardedToClient(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
-	bridge := connectBridge(t, addr, "tester-01/sv15", "dev-token")
-	client, ack := attachClient(t, addr, "tester-01/sv15", "alice-token", "rw")
+	bridge := connectBridge(t, addr, "tester-01", "sv15", "dev-token")
+	client, ack := attachClient(t, addr, "tester-01", "sv15", "alice-token", "rw")
 	if ack.Type != protocol.AttachAck {
 		t.Fatalf("attach = %s", ack.Type)
 	}
@@ -453,18 +489,14 @@ func TestBridgeErrorForwardedToClient(t *testing.T) {
 
 	sendJSONTo(t, bridge, protocol.Error, map[string]any{"code": "read_only", "message": "local share is read-only"})
 	f := recvType(t, client, protocol.Error)
-	var e struct {
-		Code string `json:"code"`
-	}
-	_ = f.DecodeJSON(&e)
-	if e.Code != "read_only" {
-		t.Fatalf("code = %q, want read_only", e.Code)
+	if code := decodeCode(t, f); code != "read_only" {
+		t.Fatalf("code = %q, want read_only", code)
 	}
 }
 
 func TestMalformedHeartbeatKeepsDeviceState(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
-	bridge := connectBridge(t, addr, "tester-01/sv15", "dev-token")
+	bridge := connectBridge(t, addr, "tester-01", "sv15", "dev-token")
 	sendFrame(t, bridge, protocol.Frame{Type: protocol.Data, Payload: protocol.DataPayload(0, []byte("hello"))})
 	sendFrame(t, bridge, protocol.Frame{Type: protocol.Heartbeat, Payload: []byte("not json")})
 	recvType(t, bridge, protocol.HeartbeatAck)
@@ -472,28 +504,23 @@ func TestMalformedHeartbeatKeepsDeviceState(t *testing.T) {
 	c := dial(t, addr)
 	sendJSONTo(t, c, protocol.ListReq, map[string]any{"protocol": protocol.Version, "token": "alice-token"})
 	f := recvType(t, c, protocol.ListResp)
-	var resp struct {
-		Devices []struct {
-			NewestSeq uint64 `json:"newest_seq"`
-			SerialOK  bool   `json:"serial_ok"`
-		} `json:"devices"`
-	}
+	var resp protocol.ListResponse
 	if err := f.DecodeJSON(&resp); err != nil {
 		t.Fatal(err)
 	}
-	if len(resp.Devices) != 1 {
-		t.Fatalf("devices = %+v", resp.Devices)
+	if len(resp.Platforms) != 1 || len(resp.Platforms[0].Endpoints) != 1 {
+		t.Fatalf("platforms = %+v", resp.Platforms)
 	}
-	if resp.Devices[0].NewestSeq != 5 || !resp.Devices[0].SerialOK {
-		t.Fatalf("malformed heartbeat corrupted state: %+v", resp.Devices[0])
+	if resp.Platforms[0].Endpoints[0].NewestSeq != 5 || !resp.Platforms[0].Endpoints[0].SerialOK {
+		t.Fatalf("malformed heartbeat corrupted state: %+v", resp.Platforms[0].Endpoints[0])
 	}
 }
 
 func TestStreamStopPrecedesNextStreamStart(t *testing.T) {
 	addr := startServer(t, testConfig(), testTokens())
-	bridge := connectBridge(t, addr, "tester-01/sv15", "dev-token")
+	bridge := connectBridge(t, addr, "tester-01", "sv15", "dev-token")
 
-	c1, ack := attachClient(t, addr, "tester-01/sv15", "alice-token", "rw")
+	c1, ack := attachClient(t, addr, "tester-01", "sv15", "alice-token", "rw")
 	if ack.Type != protocol.AttachAck {
 		t.Fatalf("attach = %s", ack.Type)
 	}
@@ -504,7 +531,7 @@ func TestStreamStopPrecedesNextStreamStart(t *testing.T) {
 
 	var c2 net.Conn
 	for i := 0; i < 500; i++ {
-		c, resp := attachClient(t, addr, "tester-01/sv15", "bob-token", "ro")
+		c, resp := attachClient(t, addr, "tester-01", "sv15", "bob-token", "ro")
 		if resp.Type == protocol.AttachAck {
 			c2 = c
 			break
@@ -534,7 +561,6 @@ func TestMaxConnections(t *testing.T) {
 	addr := startServer(t, cfg, testTokens())
 
 	first := dial(t, addr)
-	// Give the accept loop a moment to register the first connection.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		second := dial(t, addr)
@@ -553,7 +579,6 @@ func TestMaxConnections(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// The first connection is still usable.
 	sendJSONTo(t, first, protocol.ListReq, map[string]any{"protocol": protocol.Version, "token": "alice-token"})
 	recvType(t, first, protocol.ListResp)
 }
@@ -563,7 +588,7 @@ func TestClientPeerKeepsControlFramesAndByteBudget(t *testing.T) {
 	defer local.Close()
 	defer remote.Close()
 
-	cc := newClientPeer(nil, local, &writer{c: local}, "alice", "tester-01/sv15", "rw", 8<<10)
+	cc := newClientPeer(nil, local, &writer{c: local}, "alice", endpointKey{Platform: "tester-01", Endpoint: "sv15"}, "rw", 8<<10)
 	for i := 0; i < 200; i++ {
 		cc.enqueue(protocol.Frame{
 			Type:    protocol.Data,
@@ -602,66 +627,85 @@ func TestLoadTokensRejectsBadFiles(t *testing.T) {
 	}
 
 	dup := write("dup.toml", `
-[devices."a/1"]
+[credentials.one]
 token = "same"
-[clients.one]
+[[credentials.one.publish]]
+platform = "a"
+endpoints = ["*"]
+[credentials.two]
 token = "same"
-devices = ["a/*"]
-mode = "rw"
+[[credentials.two.consume]]
+platform = "a"
+endpoints = ["*"]
 `)
 	if _, err := LoadTokens(dup); err == nil || !strings.Contains(err.Error(), "unique") {
 		t.Fatalf("duplicate token err = %v", err)
 	}
 
 	placeholder := write("placeholder.toml", `
-[devices."a/1"]
-token = "REPLACE_DEVICE_TOKEN"
-[clients.one]
-token = "t"
-devices = ["a/*"]
-mode = "rw"
+[credentials.one]
+token = "REPLACE_ME"
+[[credentials.one.publish]]
+platform = "a"
+endpoints = ["*"]
 `)
 	if _, err := LoadTokens(placeholder); err == nil || !strings.Contains(err.Error(), "placeholder") {
 		t.Fatalf("placeholder err = %v", err)
 	}
 
 	badPattern := write("pattern.toml", `
-[devices."a/1"]
+[credentials.one]
 token = "d"
-[clients.one]
-token = "t"
-devices = ["a/["]
-mode = "rw"
+[[credentials.one.publish]]
+platform = "a"
+endpoints = ["a/["]
 `)
-	if _, err := LoadTokens(badPattern); err == nil || !strings.Contains(err.Error(), "invalid device pattern") {
+	if _, err := LoadTokens(badPattern); err == nil || !strings.Contains(err.Error(), "invalid publish endpoint pattern") {
 		t.Fatalf("bad pattern err = %v", err)
 	}
 
-	good := write("good.toml", `
-[devices."a/1"]
+	badMode := write("mode.toml", `
+[credentials.one]
 token = "d"
-clients = ["one"]
-[clients.one]
-token = "t"
-devices = ["a/*"]
+[[credentials.one.consume]]
+platform = "a"
+endpoints = ["*"]
+mode = "write"
+`)
+	if _, err := LoadTokens(badMode); err == nil || !strings.Contains(err.Error(), "mode must be rw or ro") {
+		t.Fatalf("bad mode err = %v", err)
+	}
+
+	good := write("good.toml", `
+[credentials.one]
+token = "d"
+[[credentials.one.publish]]
+platform = "a"
+endpoints = ["sv*"]
+[[credentials.one.consume]]
+platform = "a"
+endpoints = ["*"]
 mode = "rw"
-[clients.two]
+[credentials.two]
 token = "t2"
-devices = ["a/*"]
+[[credentials.two.consume]]
+platform = "a"
+endpoints = ["*"]
 `)
 	toks, err := LoadTokens(good)
 	if err != nil {
 		t.Fatalf("good file: %v", err)
 	}
-	if !toks.Devices["a/1"].AllowsClient("one") || toks.Devices["a/1"].AllowsClient("two") {
-		t.Fatal("device client allowlist not applied")
+	if _, _, ok := toks.Auth("t2"); !ok {
+		t.Fatal("token auth failed")
 	}
-	if _, _, ok := toks.ClientAuth("t2"); !ok {
-		t.Fatal("client auth failed")
+	one, _ := toks.CredentialFor("one")
+	if !one.CanPublish("a", "sv15") || one.CanPublish("a", "uart0") {
+		t.Fatalf("publish pattern not applied: %+v", one)
 	}
-	two := toks.Clients["two"]
-	if two.EffectiveMode() != "ro" || two.AllowsMode("rw") {
-		t.Fatal("client without mode must be read-only")
+	two, _ := toks.CredentialFor("two")
+	if two.CanConsume("a", "sv15", "rw") || !two.CanConsume("a", "sv15", "ro") {
+		t.Fatal("consume without mode must be read-only")
 	}
 }
 
@@ -680,29 +724,26 @@ func TestRelayAddrUsesJoinHostPort(t *testing.T) {
 	}
 }
 
-func TestMultipleDevicesAreIsolated(t *testing.T) {
+func TestMultipleEndpointsAreIsolated(t *testing.T) {
 	toks := Tokens{
-		Devices: map[string]DeviceACL{
-			"lab/one": {Token: "dev-1"},
-			"lab/two": {Token: "dev-2"},
-		},
-		Clients: map[string]ClientACL{
-			"alice": {Token: "alice-token", Devices: []string{"lab/*"}, Mode: "rw"},
-			"bob":   {Token: "bob-token", Devices: []string{"lab/*"}, Mode: "ro"},
+		Credentials: map[string]Credential{
+			"lab-pc": {Token: "dev-token", Publish: []Scope{{Platform: "lab", Endpoints: []string{"*"}}}},
+			"alice":  {Token: "alice-token", Consume: []Scope{{Platform: "lab", Endpoints: []string{"*"}, Mode: "rw"}}},
+			"bob":    {Token: "bob-token", Consume: []Scope{{Platform: "lab", Endpoints: []string{"*"}, Mode: "ro"}}},
 		},
 	}
 	addr := startServer(t, testConfig(), toks)
 
-	// Two bridges, two devices, one relay.
-	b1 := connectBridge(t, addr, "lab/one", "dev-1")
-	b2 := connectBridge(t, addr, "lab/two", "dev-2")
+	// Two endpoints on the same platform, two bridges, one relay.
+	b1 := connectBridge(t, addr, "lab", "one", "dev-token")
+	b2 := connectBridge(t, addr, "lab", "two", "dev-token")
 
-	c1, ack1 := attachClient(t, addr, "lab/one", "alice-token", "rw")
+	c1, ack1 := attachClient(t, addr, "lab", "one", "alice-token", "rw")
 	if ack1.Type != protocol.AttachAck {
 		t.Fatalf("attach lab/one = %s payload=%s", ack1.Type, ack1.Payload)
 	}
-	// Attaching to one device must not consume the other device's slot.
-	c2, ack2 := attachClient(t, addr, "lab/two", "bob-token", "ro")
+	// Attaching to one endpoint must not consume the other endpoint's slot.
+	c2, ack2 := attachClient(t, addr, "lab", "two", "bob-token", "ro")
 	if ack2.Type != protocol.AttachAck {
 		t.Fatalf("attach lab/two = %s payload=%s", ack2.Type, ack2.Payload)
 	}
@@ -711,15 +752,15 @@ func TestMultipleDevicesAreIsolated(t *testing.T) {
 	recvType(t, b2, protocol.ReplayReq)
 	recvType(t, b2, protocol.StreamStart)
 
-	// Each device still allows only one client.
-	if _, busy1 := attachClient(t, addr, "lab/one", "bob-token", "ro"); busy1.Type != protocol.AttachErr {
+	// Each endpoint still allows only one client.
+	if _, busy1 := attachClient(t, addr, "lab", "one", "bob-token", "ro"); busy1.Type != protocol.AttachErr {
 		t.Fatalf("second client on lab/one = %s, want ATTACH_ERR", busy1.Type)
 	}
-	if _, busy2 := attachClient(t, addr, "lab/two", "alice-token", "rw"); busy2.Type != protocol.AttachErr {
+	if _, busy2 := attachClient(t, addr, "lab", "two", "alice-token", "rw"); busy2.Type != protocol.AttachErr {
 		t.Fatalf("second client on lab/two = %s, want ATTACH_ERR", busy2.Type)
 	}
 
-	// DATA stays on its own device.
+	// DATA stays on its own endpoint.
 	sendFrame(t, b1, protocol.Frame{Type: protocol.Data, Payload: protocol.DataPayload(0, []byte("one"))})
 	f := recvType(t, c1, protocol.Data)
 	if _, data, _ := protocol.ParseDataPayload(f.Payload); string(data) != "one" {
@@ -736,19 +777,26 @@ func TestMultipleDevicesAreIsolated(t *testing.T) {
 		t.Fatalf("client two got %q", data)
 	}
 
-	// Losing one bridge only affects its own device.
+	// Losing one bridge only affects its own endpoint.
 	_ = b1.Close()
 	f = recvType(t, c1, protocol.Error)
-	var e struct {
-		Code string `json:"code"`
-	}
-	_ = f.DecodeJSON(&e)
-	if e.Code != "offline" {
-		t.Fatalf("client one error = %q, want offline", e.Code)
+	if code := decodeCode(t, f); code != "offline" {
+		t.Fatalf("client one error = %q, want offline", code)
 	}
 	sendFrame(t, b2, protocol.Frame{Type: protocol.Data, Payload: protocol.DataPayload(3, []byte("ok"))})
 	f = recvType(t, c2, protocol.Data)
 	if _, data, _ := protocol.ParseDataPayload(f.Payload); string(data) != "ok" {
 		t.Fatalf("lab/two stopped working after lab/one disconnected: %q", data)
 	}
+}
+
+func TestFreeEndpointName(t *testing.T) {
+	addr := startServer(t, testConfig(), testTokens())
+	bridge := connectBridge(t, addr, "tester-01", "my-board", "dev-token")
+	_, ack := attachClient(t, addr, "tester-01", "my-board", "alice-token", "rw")
+	if ack.Type != protocol.AttachAck {
+		t.Fatalf("attach = %s payload=%s", ack.Type, ack.Payload)
+	}
+	recvType(t, bridge, protocol.ReplayReq)
+	recvType(t, bridge, protocol.StreamStart)
 }

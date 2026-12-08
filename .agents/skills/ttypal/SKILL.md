@@ -53,12 +53,12 @@ imply the skill can access the serial console by itself.
 - `ttypal client` (default when a terminal is present) owns the serial device,
   keeps `history_bytes` (8 MiB) of history, writes the local log and serves the
   control socket. `ttypal --port ...` is shorthand for `ttypal client`.
-- `ttypal attach` does the same, but the byte source is a remote device reached
-  through a relay.
+- `ttypal attach` does the same, but the byte source is a remote endpoint
+  reached through a relay. A relay address is `platform/endpoint`
+  (`lab-pc/sv15`). One endpoint is one process and one connection.
 - The session is identified by `--session <name>`. The default name is the
-  sanitized port (`/dev/ttyUSB0` -> `_dev_ttyUSB0`) or the device id with `/`
-  replaced by `_` (`tester-01/sv15` -> `tester-01_sv15`). Prefer an explicit
-  `--session` name.
+  sanitized port (`/dev/ttyUSB0` -> `_dev_ttyUSB0`) or `platform_endpoint`
+  (`lab-pc/sv15` -> `lab-pc_sv15`). Prefer an explicit `--session` name.
 - `ttypal send|tail|status|ctl|stop -S <session>` talk to that session's control
   socket. They never open the serial device themselves. `ttypal ls` lists every
   live session, foreground or headless.
@@ -68,8 +68,8 @@ imply the skill can access the serial console by itself.
 - Session names are unique among live sessions: starting a second client or
   attach with an existing live name is refused (pid and port are reported).
   Use a different `--session`, or `ttypal stop` the old one first.
-- A relay device allows exactly one client at a time; a second attach gets
-  `busy`.
+- A relay endpoint allows exactly one client at a time; a second attach gets
+  `busy`. Different endpoints on the same platform are independent.
 
 Session discovery lives in `$XDG_RUNTIME_DIR` on Linux
 (`/run/user/<uid>/ttypal-<session>.{sock,session}`), `%TEMP%` on Windows, and
@@ -194,7 +194,7 @@ operations:
 | `status` | - | session/bridge/log/socket |
 | `log` | - | log file path |
 | `share` | `mode` (`rw`/`ro`) | local share mode |
-| `bridge` | `action` (`on`/`off`/`status`), `relay`, `device_id`, `token`, `ca_file`, `insecure` | publish this session |
+| `bridge` | `action` (`on`/`off`/`status`), `relay`, `platform_id`, `endpoint_id`, `token`, `ca_file`, `insecure` | publish this session |
 
 `ttypal send --wait` exits non-zero with `code: wait_timeout` on timeout and
 still prints the partial output.
@@ -267,24 +267,34 @@ Topology: `bridge` (tester PC, outbound) -> `relay` (server) <- `attach`
 (developer machine).
 
 ```bash
-# On the relay host
+# On the relay host: run the relay and mint an invite for a credential
 ttypal relay --config /etc/ttypal/relay.toml
+ttypal relay invite --config /etc/ttypal/relay.toml --credential lab-pc
 
-# Publish a local port (or add --bridge to `ttypal client`)
-ttypal bridge --config ttypal-bridge.toml
+# On the tester/developer machine: import once
+ttypal pair 'ttypal://pair/...'
 
-# Attach from another machine (token via env is preferred)
-TTYPAL_REMOTE_TOKEN=... ttypal attach --relay tls://relay:7443 \
-  --device tester-01/sv15 --mode rw -S board
+# Publish one endpoint (one process per serial port)
+ttypal bridge lab-pc --endpoint sv15
+
+# Attach from another machine
+ttypal attach lab-pc/sv15 --mode rw -S board
 ```
 
-Attach errors are explicit: `auth`, `not_found` (typo or unknown device),
-`offline` (bridge down), `busy` (someone else is attached), `read_only` (token or
-`--mode ro`). `--mode ro` refuses TX locally with `remote: read-only`, and a
-revoked write lease downgrades the session to read-only with a visible marker.
+Permissions live in the relay's `tokens.toml`: a credential may publish
+(`bridge`), consume (`attach`), or both. Invites carry no permissions and no
+endpoint list. Endpoint names are chosen by the bridge and need not be
+pre-registered on the relay.
 
-TLS is mandatory; pin a private CA with `--ca` (attach) or `relay.ca_file`
-(bridge). `--insecure` is for local testing only.
+Attach errors are explicit: `auth`, `not_allowed` (no consume scope), `offline`
+(no bridge for that endpoint), `busy` (someone else is attached), `read_only`
+(token or `--mode ro`), `duplicate` (another bridge owns that endpoint).
+`--mode ro` refuses TX locally with `remote: read-only`, and a revoked write
+lease downgrades the session to read-only with a visible marker.
+
+TLS is mandatory; pin a private CA with `--ca` or an inline `--ca-pem` (attach),
+`relay.ca_file` / `relay.ca_pem` (bridge), or let `ttypal pair` store the CA from
+the invite. `--insecure` is for local testing only.
 
 ## Raw console (human-driven sessions)
 
@@ -316,7 +326,9 @@ toolbar.
 - Sustained 1.5 Mbaud on FTDI VCP can lose bytes on Windows. Lower baud rates or
   a larger-FIFO adapter help. Loss is reported as a gap marker, not silently
   dropped.
-- One client per relay device; no multi-consumer fan-out.
+- One client per relay endpoint; no multi-consumer fan-out.
+- No endpoint multiplexing: one bridge process and one relay connection per
+  endpoint.
 - macOS has no USB metadata (the upstream enumerator lacks a darwin build), so
   `--port auto` does not work there; pass the device explicitly.
 - Windows binaries are unsigned; SmartScreen may warn.

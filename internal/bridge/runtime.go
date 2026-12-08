@@ -159,8 +159,8 @@ func (r *Runtime) Hello() (any, error) {
 	}
 	return map[string]any{
 		"protocol":       protocol.Version,
-		"role":           "bridge",
-		"device_id":      r.cfg.Relay.DeviceID,
+		"platform_id":    r.cfg.Platform.ID,
+		"endpoint_id":    r.cfg.Endpoint.ID,
 		"token":          r.cfg.Relay.Token,
 		"boot_id":        r.bootID,
 		"bridge_version": r.version,
@@ -212,7 +212,7 @@ func (r *Runtime) OnHelloAck(_ protocol.Frame, sender link.Sender) error {
 	r.liveHigh = 0
 	r.sendMu.Unlock()
 
-	r.log.Info("relay handshake complete", "device_id", r.cfg.Relay.DeviceID)
+	r.log.Info("relay handshake complete", "platform", r.cfg.Platform.ID, "endpoint", r.cfg.Endpoint.ID)
 	return nil
 }
 

@@ -60,6 +60,7 @@ archives:
       - LICENSE
       - README.md
       - ttypal-bridge.toml.example
+      - connections.toml.example
       - relay.toml.example
       - tokens.toml.example
 
@@ -100,7 +101,7 @@ release:
     Verify the download with:
       sha256sum -c checksums.txt --ignore-missing
     Windows bridge: unzip, copy ttypal-bridge.toml.example to
-    ttypal-bridge.toml, fill in relay.url / token / device_id, then run
+    ttypal-bridge.toml, fill in platform.id / endpoint.id / relay.url / token, then run
     `ttypal.exe bridge --config ttypal-bridge.toml`.
 
 changelog:

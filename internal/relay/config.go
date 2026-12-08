@@ -21,10 +21,11 @@ import (
 
 // Config is the relay TOML configuration (design section 7.6).
 type Config struct {
-	Listen Listen `toml:"listen"`
-	Auth   Auth   `toml:"auth"`
-	Limits Limits `toml:"limits"`
-	Log    Log    `toml:"log"`
+	Listen Listen        `toml:"listen"`
+	Server ServerSection `toml:"server"`
+	Auth   Auth          `toml:"auth"`
+	Limits Limits        `toml:"limits"`
+	Log    Log           `toml:"log"`
 
 	// Warnings collects non-fatal problems found while loading (unknown keys,
 	// suspicious values). It is never read from the TOML file.
@@ -37,6 +38,14 @@ type Listen struct {
 	Port    int    `toml:"port"`
 	TLSCert string `toml:"tls_cert"`
 	TLSKey  string `toml:"tls_key"`
+}
+
+// Server is the [server] section. PublicURL is the address advertised in
+// pairing invites; listen.host may be a wildcard address and is not usable for
+// that purpose.
+type ServerSection struct {
+	PublicURL string `toml:"public_url"`
+	CAFile    string `toml:"ca_file"`
 }
 
 // Auth is the [auth] section.
@@ -111,6 +120,7 @@ func Load(path string) (Config, error) {
 	cfg.Log.File = os.ExpandEnv(cfg.Log.File)
 	cfg.Listen.TLSCert = os.ExpandEnv(cfg.Listen.TLSCert)
 	cfg.Listen.TLSKey = os.ExpandEnv(cfg.Listen.TLSKey)
+	cfg.Server.CAFile = os.ExpandEnv(cfg.Server.CAFile)
 	cfg.Auth.TokensFile = os.ExpandEnv(cfg.Auth.TokensFile)
 	if err := cfg.Validate(); err != nil {
 		return cfg, err

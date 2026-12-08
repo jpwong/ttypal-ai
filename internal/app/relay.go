@@ -21,8 +21,16 @@ import (
 
 // RunRelay implements `ttypal relay`. Only Linux is supported for this role.
 func RunRelay(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "invite" {
+		return RunRelayInvite(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("ttypal relay", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: ttypal relay [flags]")
+		fmt.Fprintln(stderr, "       ttypal relay invite --credential NAME [flags]")
+		fs.PrintDefaults()
+	}
 
 	var (
 		showVersion = fs.Bool("version", false, "print version and exit")
@@ -133,7 +141,7 @@ func RunRelay(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 
 	srv := relay.New(cfg, tokens, logger)
-	logger.Info("relay listening", "addr", cfg.Addr(), "devices", len(tokens.Devices), "clients", len(tokens.Clients))
+	logger.Info("relay listening", "addr", cfg.Addr(), "credentials", len(tokens.Credentials))
 	if err := srv.Serve(ctx, tlsLn); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("relay stopped", "err", err)
 		return 1
@@ -145,7 +153,7 @@ func printRelayDiagnose(w io.Writer, cfg relay.Config, tokens relay.Tokens) {
 	fmt.Fprintf(w, "ttypal relay %s\n", version.Version)
 	fmt.Fprintf(w, "os/arch: %s/%s\n", runtime.GOOS, runtime.GOARCH)
 	fmt.Fprintf(w, "listen: %s (tls cert=%s key=%s)\n", cfg.Addr(), cfg.Listen.TLSCert, cfg.Listen.TLSKey)
-	fmt.Fprintf(w, "tokens: %s (devices=%d clients=%d)\n", cfg.Auth.TokensFile, len(tokens.Devices), len(tokens.Clients))
+	fmt.Fprintf(w, "tokens: %s (credentials=%d)\n", cfg.Auth.TokensFile, len(tokens.Credentials))
 	fmt.Fprintf(w, "limits: heartbeat=%ds timeout=%ds lease=%ds queue=%d max_frame=%d max_replay=%d max_connections=%d\n",
 		cfg.Limits.HeartbeatS, cfg.Limits.HeartbeatTimeoutS, cfg.Limits.LeaseTTLS,
 		cfg.Limits.ClientQueueBytes, cfg.Limits.MaxFrame, cfg.Limits.MaxReplayBytes, cfg.Limits.MaxConnections)

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -52,10 +54,10 @@ func newTestHandler() *testHandler {
 
 func (h *testHandler) Hello() (any, error) {
 	return map[string]any{
-		"protocol":  protocol.Version,
-		"role":      "bridge",
-		"device_id": "tester-01/sv15",
-		"token":     "test-token",
+		"protocol":    protocol.Version,
+		"platform_id": "tester-01",
+		"endpoint_id": "sv15",
+		"token":       "test-token",
 	}, nil
 }
 
@@ -338,5 +340,39 @@ func TestTLSDialerValidation(t *testing.T) {
 	d, err := NewTLSDialer(TLSConfig{URL: "tls://relay.example:7443"})
 	if err != nil || d == nil {
 		t.Fatalf("valid TLS config: %v", err)
+	}
+}
+
+func TestExpandPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	cases := map[string]string{
+		"~":              home,
+		"~/ca.pem":       filepath.Join(home, "ca.pem"),
+		"~/.config/x":    filepath.Join(home, ".config", "x"),
+		"/abs/ca.pem":    "/abs/ca.pem",
+		"$HOME/ca.pem":   filepath.Join(home, "ca.pem"),
+		"~someone/other": "~someone/other",
+	}
+	for in, want := range cases {
+		if got := expandPath(in); got != want {
+			t.Errorf("expandPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTLSDialerExpandsHomeInCAFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	_, err := NewTLSDialer(TLSConfig{URL: "tls://relay.example:7443", CAFile: "~/missing-ca.pem"})
+	if err == nil {
+		t.Fatal("want error for missing CA file")
+	}
+	if want := filepath.Join(home, "missing-ca.pem"); !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %q does not mention expanded path %q", err, want)
 	}
 }

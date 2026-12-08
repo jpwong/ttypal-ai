@@ -38,6 +38,9 @@ port = $Port
 tls_cert = "$certPath"
 tls_key = "$keyPath"
 
+[server]
+public_url = "tls://127.0.0.1:$Port"
+
 [auth]
 tokens_file = "$tokensPath"
 
@@ -46,30 +49,41 @@ level = "info"
 "@ | Set-Content -Path $relayToml -Encoding ASCII
 
 @'
-[devices."tester-01/sv15"]
+[credentials.lab-pc]
 token = "dev"
-
-[clients.alice]
-token = "alice"
-devices = ["tester-01/*"]
+[[credentials.lab-pc.publish]]
+platform = "tester-01"
+endpoints = ["*"]
+[[credentials.lab-pc.consume]]
+platform = "tester-01"
+endpoints = ["*"]
 mode = "rw"
 
-[clients.bob]
+[credentials.alice]
+token = "alice"
+[[credentials.alice.consume]]
+platform = "tester-01"
+endpoints = ["*"]
+mode = "rw"
+
+[credentials.bob]
 token = "bob"
-devices = ["tester-01/*"]
+[[credentials.bob.consume]]
+platform = "tester-01"
+endpoints = ["*"]
 mode = "ro"
 '@ | Set-Content -Path $tokensToml -Encoding ASCII
 
 Write-Host ""
 Write-Host "relay dir : $dir"
 Write-Host "endpoint  : tls://127.0.0.1:$Port"
-Write-Host "device    : tester-01/sv15   token: dev"
+Write-Host "endpoint  : tester-01/sv15   token: dev"
 Write-Host "clients   : alice (rw), bob (ro)"
 Write-Host ""
 Write-Host "start the client with:"
 Write-Host "  ttypal --port COM5 --baud 1500000 --raw ``"
 Write-Host "    --bridge --bridge-relay tls://127.0.0.1:$Port ``"
-Write-Host "    --bridge-device tester-01/sv15 --bridge-token dev --bridge-insecure"
+Write-Host "    --bridge-platform tester-01 --bridge-endpoint sv15 --bridge-token dev --bridge-insecure"
 Write-Host ""
 Write-Host "(or start without --bridge and run: ttypal ctl -S COM5 bridge on)"
 

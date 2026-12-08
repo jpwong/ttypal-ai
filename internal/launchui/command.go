@@ -88,7 +88,7 @@ func (u *UI) copyCommand() {
 		u.setStatus("[red]复制失败：没有剪贴板工具，终端也不支持 OSC 52[-]")
 		return
 	}
-	u.setStatus("[green]命令已复制（" + tool + "）；含 token 的行会进入 shell 历史[-]")
+	u.setStatus("[green]命令已复制（" + tool + "）")
 }
 
 // copyText uses a native clipboard tool when one is available, then falls back

@@ -17,6 +17,7 @@ import (
 
 	"github.com/jpwong/ttypal-ai/internal/bridge"
 	"github.com/jpwong/ttypal-ai/internal/config"
+	"github.com/jpwong/ttypal-ai/internal/connections"
 	"github.com/jpwong/ttypal-ai/internal/link"
 	"github.com/jpwong/ttypal-ai/internal/logging"
 	"github.com/jpwong/ttypal-ai/internal/platform"
@@ -29,6 +30,12 @@ import (
 
 // RunBridge implements `ttypal bridge`.
 func RunBridge(args []string, stdout, stderr io.Writer) int {
+	args = reorderArgs(args, map[string]bool{
+		"-config": true, "-connection": true, "-connections": true,
+		"-port": true, "-baud": true, "-relay": true, "-token": true,
+		"-ca": true, "-platform": true, "-endpoint": true,
+		"-log-level": true, "-log-dir": true,
+	})
 	fs := flag.NewFlagSet("ttypal bridge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -36,11 +43,15 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 		showVersion = fs.Bool("version", false, "print version and exit")
 		diagnose    = fs.Bool("diagnose", false, "print diagnostics and exit")
 		configPath  = fs.String("config", "", "path to the bridge TOML config")
+		connection  = fs.String("connection", "", "connection profile from connections.toml")
+		connPath    = fs.String("connections", "", "path to connections.toml")
 		port        = fs.String("port", "", `serial port ("auto" or e.g. COM7)`)
 		baud        = fs.Int("baud", 0, "override serial baud rate")
 		relayURL    = fs.String("relay", "", "override relay URL (tls://host:port)")
 		token       = fs.String("token", "", "override relay token")
-		deviceID    = fs.String("device-id", "", "override device id")
+		caFile      = fs.String("ca", "", "override CA bundle")
+		platformID  = fs.String("platform", "", "override platform id")
+		endpointID  = fs.String("endpoint", "", "override endpoint id")
 		logLevel    = fs.String("log-level", "", "override log level (debug/info/warn/error)")
 		logDir      = fs.String("log-dir", "", "override log directory")
 		insecure    = fs.Bool("insecure", false, "skip relay certificate verification (testing only)")
@@ -69,8 +80,11 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 		if *token != "" {
 			cfg.Relay.Token = *token
 		}
-		if *deviceID != "" {
-			cfg.Relay.DeviceID = *deviceID
+		if *platformID != "" {
+			cfg.Platform.ID = *platformID
+		}
+		if *endpointID != "" {
+			cfg.Endpoint.ID = *endpointID
 		}
 		if *logLevel != "" {
 			cfg.Log.Level = *logLevel
@@ -81,7 +95,58 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 		if *insecure {
 			cfg.Relay.Insecure = true
 		}
-		cfgErr = cfg.Validate()
+		if *caFile != "" {
+			cfg.Relay.CAFile = *caFile
+		}
+
+		connName := *connection
+		if rest := fs.Args(); len(rest) > 0 {
+			arg := strings.TrimSpace(rest[0])
+			if platform, endpoint, ok := strings.Cut(arg, "/"); ok {
+				if *platformID == "" {
+					cfg.Platform.ID = platform
+				}
+				if *endpointID == "" {
+					cfg.Endpoint.ID = endpoint
+				}
+				if connName == "" {
+					connName = platform
+				}
+			} else {
+				if connName == "" {
+					connName = arg
+				}
+				if *platformID == "" {
+					cfg.Platform.ID = arg
+				}
+			}
+		}
+		if cfg.Platform.ID == "" && *connection != "" {
+			cfg.Platform.ID = *connection
+		}
+		if connName != "" && (*connection != "" || *relayURL == "") {
+			doc, err := connections.Load(*connPath)
+			if err != nil {
+				cfgErr = err
+			} else {
+				res, err := doc.Resolve(connName, *token, *relayURL, *caFile, "", *insecure)
+				if err != nil {
+					cfgErr = err
+				} else {
+					cfg.Relay.URL = res.URL
+					if res.Token != "" {
+						cfg.Relay.Token = res.Token
+					}
+					cfg.Relay.CAFile = res.CAFile
+					cfg.Relay.CAPEM = res.CAPEM
+					cfg.Relay.ServerName = res.ServerName
+					cfg.Relay.Insecure = res.Insecure
+				}
+			}
+		}
+		if cfgErr == nil {
+			cfgErr = cfg.Validate()
+		}
 	}
 
 	if *diagnose {
@@ -104,7 +169,7 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 		lw, err := logging.Open(logging.Config{
 			Dir:         cfg.Log.Dir,
 			Prefix:      "bridge",
-			Name:        cfg.Relay.DeviceID,
+			Name:        cfg.Platform.ID + "_" + cfg.Endpoint.ID,
 			RotateBytes: int64(cfg.Log.MaxSizeMB) << 20,
 			MaxFiles:    cfg.Log.MaxFiles,
 		})
@@ -131,6 +196,7 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 	dial, err := link.NewTLSDialer(link.TLSConfig{
 		URL:        cfg.Relay.URL,
 		CAFile:     cfg.Relay.CAFile,
+		CAPEM:      cfg.Relay.CAPEM,
 		ServerName: cfg.Relay.ServerName,
 		Insecure:   cfg.Relay.Insecure,
 	})
@@ -160,7 +226,8 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 
 	logger.Info("bridge starting",
-		"device_id", cfg.Relay.DeviceID,
+		"platform", cfg.Platform.ID,
+		"endpoint", cfg.Endpoint.ID,
 		"relay", cfg.Relay.URL,
 		"port", cfg.Serial.Port,
 		"baud", cfg.Serial.Baud,
@@ -227,8 +294,8 @@ func printDiagnose(w io.Writer, cfg config.Config, cfgErr error, configPath stri
 	if strings.TrimSpace(cfg.Relay.Token) != "" {
 		tokenState = "set"
 	}
-	fmt.Fprintf(w, "relay: %s (device=%s ca=%s server_name=%s insecure=%v token=%s)\n",
-		cfg.Relay.URL, cfg.Relay.DeviceID, cfg.Relay.CAFile, cfg.Relay.ServerName, cfg.Relay.Insecure, tokenState)
+	fmt.Fprintf(w, "relay: %s (platform=%s endpoint=%s ca=%s server_name=%s insecure=%v token=%s)\n",
+		cfg.Relay.URL, cfg.Platform.ID, cfg.Endpoint.ID, cfg.Relay.CAFile, cfg.Relay.ServerName, cfg.Relay.Insecure, tokenState)
 	fmt.Fprintf(w, "serial: port=%s baud=%d %d%s%d flow=%s dtr=%v rts=%v\n",
 		cfg.Serial.Port, cfg.Serial.Baud, cfg.Serial.DataBits,
 		strings.ToUpper(cfg.Serial.Parity), cfg.Serial.StopBits, cfg.Serial.Flow,

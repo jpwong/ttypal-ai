@@ -8,6 +8,13 @@ port = 7443
 tls_cert = "/etc/ttypal/relay.crt"
 tls_key = "/etc/ttypal/relay.key"
 
+# Public address advertised in pairing invites. Required when listen.host is a
+# wildcard address.
+[server]
+public_url = "tls://relay.example:7443"
+# CA bundle embedded in pairing invites; defaults to listen.tls_cert.
+# ca_file = "/etc/ttypal/ca.pem"
+
 [auth]
 tokens_file = "/etc/ttypal/tokens.toml"
 

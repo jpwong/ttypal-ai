@@ -17,6 +17,7 @@ import (
 	"github.com/jpwong/ttypal-ai/internal/api"
 	"github.com/jpwong/ttypal-ai/internal/bridge"
 	"github.com/jpwong/ttypal-ai/internal/config"
+	"github.com/jpwong/ttypal-ai/internal/connections"
 	"github.com/jpwong/ttypal-ai/internal/launcher"
 	"github.com/jpwong/ttypal-ai/internal/link"
 	"github.com/jpwong/ttypal-ai/internal/logging"
@@ -52,14 +53,16 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		duration    = fs.Duration("duration", 0, "exit after this duration (0=until Ctrl-C)")
 
 		sessionName = fs.String("session", "", "session name for discovery (default: port)")
-		profileName = fs.String("profile", "", "board profile for session discovery")
 		share       = fs.String("share", "rw", "remote share mode: rw or ro")
 		noAPI       = fs.Bool("no-api", false, "disable the local control socket")
 
 		bridgeOn       = fs.Bool("bridge", false, "publish this session to a relay")
 		bridgeRelay    = fs.String("bridge-relay", "", "relay URL for --bridge (tls://host:port)")
-		bridgeDevice   = fs.String("bridge-device", "", "device id for --bridge")
-		bridgeToken    = fs.String("bridge-token", "", "device token for --bridge (default: $TTYPAL_BRIDGE_TOKEN)")
+		bridgePlatform = fs.String("bridge-platform", "", "platform id for --bridge")
+		bridgeEndpoint = fs.String("bridge-endpoint", "", "endpoint id for --bridge")
+		bridgeToken    = fs.String("bridge-token", "", "relay token for --bridge (default: $TTYPAL_BRIDGE_TOKEN)")
+		bridgeConn     = fs.String("bridge-connection", "", "connection profile for --bridge")
+		connPath       = fs.String("connections", "", "path to connections.toml")
 		bridgeCA       = fs.String("bridge-ca", "", "CA bundle for --bridge")
 		bridgeInsecure = fs.Bool("bridge-insecure", false, "skip relay certificate verification (testing only)")
 	)
@@ -170,7 +173,26 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	if bridgeTokenVal == "" {
 		bridgeTokenVal = os.Getenv(config.TokenEnv)
 	}
-	bcfg, dial, err := bridgeConfigFromFlags(scfg, *bridgeRelay, *bridgeDevice, bridgeTokenVal, *bridgeCA, *bridgeInsecure)
+	if *bridgeConn != "" {
+		if *bridgePlatform == "" {
+			*bridgePlatform = *bridgeConn
+		}
+		doc, err := connections.Load(*connPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "ttypal client: %v\n", err)
+			return 1
+		}
+		res, err := doc.Resolve(*bridgeConn, bridgeTokenVal, *bridgeRelay, *bridgeCA, "", *bridgeInsecure)
+		if err != nil {
+			fmt.Fprintf(stderr, "ttypal client: %v\n", err)
+			return 1
+		}
+		*bridgeRelay = res.URL
+		bridgeTokenVal = res.Token
+		*bridgeCA = res.CAFile
+		*bridgeInsecure = res.Insecure
+	}
+	bcfg, dial, err := bridgeConfigFromFlags(scfg, *bridgeRelay, *bridgePlatform, *bridgeEndpoint, bridgeTokenVal, *bridgeCA, *bridgeInsecure)
 	if err != nil {
 		fmt.Fprintf(stderr, "ttypal client: %v\n", err)
 		return 1
@@ -193,7 +215,7 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
 		// Pass an empty port so the backend reports the resolved device name
 		// instead of the literal "auto".
-		srv := api.New(backend, sessionLabel, *profileName, "", scfg.Baud, logger)
+		srv := api.New(backend, sessionLabel, "", scfg.Baud, logger)
 		if err := srv.Start(); err != nil {
 			logger.Warn("control api disabled", "err", err)
 		} else {
@@ -272,17 +294,18 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func bridgeConfigFromFlags(scfg serial.Config, relayURL, deviceID, token, caFile string, insecure bool) (*config.Config, link.Dialer, error) {
-	if relayURL == "" && deviceID == "" && token == "" && caFile == "" {
+func bridgeConfigFromFlags(scfg serial.Config, relayURL, platformID, endpointID, token, caFile string, insecure bool) (*config.Config, link.Dialer, error) {
+	if relayURL == "" && platformID == "" && endpointID == "" && token == "" && caFile == "" {
 		return nil, nil, nil
 	}
-	if relayURL == "" || deviceID == "" || token == "" {
-		return nil, nil, fmt.Errorf("--bridge-relay, --bridge-device and --bridge-token must be used together")
+	if relayURL == "" || platformID == "" || endpointID == "" || token == "" {
+		return nil, nil, fmt.Errorf("--bridge-relay, --bridge-platform, --bridge-endpoint and --bridge-token must be used together")
 	}
 	cfg := config.Default()
 	cfg.Serial = scfg
+	cfg.Platform.ID = platformID
+	cfg.Endpoint.ID = endpointID
 	cfg.Relay.URL = relayURL
-	cfg.Relay.DeviceID = deviceID
 	cfg.Relay.Token = token
 	cfg.Relay.CAFile = caFile
 	cfg.Relay.Insecure = insecure
@@ -358,8 +381,8 @@ func (b *clientBackend) Unsubscribe(sub *session.Subscriber) { b.sess.Unsubscrib
 
 func (b *clientBackend) BridgeStatus() api.BridgeStatus { return b.pub.Status() }
 func (b *clientBackend) SetBridge(on bool) error        { return b.pub.SetEnabled(on) }
-func (b *clientBackend) ConfigureBridge(relay, device, token, caFile string, insecure bool) error {
-	return b.pub.Configure(relay, device, token, caFile, insecure)
+func (b *clientBackend) ConfigureBridge(relay, platform, endpoint, token, caFile string, insecure bool) error {
+	return b.pub.Configure(relay, platform, endpoint, token, caFile, insecure)
 }
 func (b *clientBackend) ShareMode() string              { return b.pub.ShareMode() }
 func (b *clientBackend) SetShareMode(mode string) error { return b.pub.SetShareMode(mode) }

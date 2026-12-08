@@ -1,0 +1,21 @@
+# ttypal connection profiles.
+# Copy to ~/.config/ttypal/connections.toml (Linux/macOS) or
+# %APPDATA%\ttypal\connections.toml (Windows). Mode 0600.
+#
+# `ttypal pair` writes this file for you. Permissions are not stored here;
+# the relay's tokens.toml is the only authority.
+
+default = "lab-pc"
+
+[relays.lab]
+url = "tls://relay.example:7443"
+ca_file = "~/.config/ttypal/ca/lab-pc.pem"
+# ca_pem = """-----BEGIN CERTIFICATE-----..."""
+# server_name = "relay.example"
+# insecure = false
+
+[connections.lab-pc]
+relay = "lab"
+token = "REPLACE_ME"
+# token_env = "TTYPAL_TOKEN"
+# token_file = "~/.config/ttypal/lab-pc.token"

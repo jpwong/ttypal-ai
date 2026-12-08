@@ -24,11 +24,12 @@ func TestSourceAttachDataAndTX(t *testing.T) {
 
 	ring := ringbuf.New(1024, "boot")
 	src := New(Config{
-		DeviceID: "tester-01/sv15",
-		Token:    "token",
-		Mode:     "rw",
-		LastN:    100,
-		Client:   "test",
+		PlatformID: "tester-01",
+		EndpointID: "sv15",
+		Token:      "token",
+		Mode:       "rw",
+		LastN:      100,
+		Client:     "test",
 	}, dial, ring, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -149,7 +150,7 @@ func serveAttach(t *testing.T, conn net.Conn, bootID string) map[string]any {
 
 func TestSourceDeduplicatesAndDetectsGaps(t *testing.T) {
 	src, ring, serverConns := newPipeSource(t, Config{
-		DeviceID: "d", Token: "t", Mode: "rw", Client: "test",
+		PlatformID: "lab", EndpointID: "d", Token: "t", Mode: "rw", Client: "test",
 	}, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -194,7 +195,7 @@ func TestSourceDeduplicatesAndDetectsGaps(t *testing.T) {
 
 func TestBridgeGapDoesNotSkipUndeliveredReplay(t *testing.T) {
 	cfg := Config{
-		DeviceID: "d", Token: "t", Mode: "rw", Client: "test",
+		PlatformID: "lab", EndpointID: "d", Token: "t", Mode: "rw", Client: "test",
 		MinBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond,
 	}
 	src, ring, serverConns := newPipeSource(t, cfg, nil)
@@ -235,7 +236,7 @@ func TestBridgeGapDoesNotSkipUndeliveredReplay(t *testing.T) {
 
 func TestReadOnlyModeRefusesWrites(t *testing.T) {
 	src, _, serverConns := newPipeSource(t, Config{
-		DeviceID: "d", Token: "t", Mode: "ro", Client: "test",
+		PlatformID: "lab", EndpointID: "d", Token: "t", Mode: "ro", Client: "test",
 	}, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -253,7 +254,7 @@ func TestReadOnlyModeRefusesWrites(t *testing.T) {
 
 func TestRelayErrorsAreVisibleAndOnlyLeaseRevokesWrites(t *testing.T) {
 	src, ring, serverConns := newPipeSource(t, Config{
-		DeviceID: "d", Token: "t", Mode: "rw", Client: "test",
+		PlatformID: "lab", EndpointID: "d", Token: "t", Mode: "rw", Client: "test",
 	}, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())

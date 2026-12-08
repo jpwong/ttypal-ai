@@ -17,6 +17,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,7 +30,9 @@ import (
 var (
 	ErrAuth          = errors.New("link: authentication failed")
 	ErrVersion       = errors.New("link: protocol version mismatch")
-	ErrDuplicate     = errors.New("link: duplicate device id")
+	ErrDuplicate     = errors.New("link: duplicate endpoint")
+	ErrNotAllowed    = errors.New("link: credential not allowed")
+	ErrBadEndpoint   = errors.New("link: invalid endpoint")
 	ErrHeartbeatFail = errors.New("link: heartbeat timeout")
 )
 
@@ -42,7 +46,7 @@ type Sender interface {
 
 // Handler supplies handshake data and consumes post-handshake frames.
 type Handler interface {
-	// Hello returns the HELLO payload (device id, token, serial, buffer...).
+	// Hello returns the HELLO payload (platform, endpoint, token, serial, buffer...).
 	Hello() (any, error)
 	// Heartbeat returns the periodic HEARTBEAT payload (rx_seq, buffer...).
 	Heartbeat() (any, error)
@@ -141,7 +145,8 @@ func (c *Client) Run(ctx context.Context, h Handler) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if errors.Is(err, ErrAuth) || errors.Is(err, ErrVersion) || errors.Is(err, ErrDuplicate) {
+		if errors.Is(err, ErrAuth) || errors.Is(err, ErrVersion) || errors.Is(err, ErrDuplicate) ||
+			errors.Is(err, ErrNotAllowed) || errors.Is(err, ErrBadEndpoint) {
 			c.log.Error("relay rejected bridge", "err", err)
 			return err
 		}
@@ -283,6 +288,10 @@ func classify(f protocol.Frame) error {
 		return fmt.Errorf("%w: %s", ErrVersion, e.Message)
 	case "duplicate":
 		return fmt.Errorf("%w: %s", ErrDuplicate, e.Message)
+	case "not_allowed":
+		return fmt.Errorf("%w: %s", ErrNotAllowed, e.Message)
+	case "bad_endpoint":
+		return fmt.Errorf("%w: %s", ErrBadEndpoint, e.Message)
 	default:
 		return fmt.Errorf("link: relay error %q: %s", e.Code, e.Message)
 	}
@@ -320,9 +329,28 @@ func sleep(ctx context.Context, d time.Duration) bool {
 type TLSConfig struct {
 	URL        string        // tls://host:port
 	CAFile     string        // optional PEM bundle; system roots when empty
+	CAPEM      string        // inline PEM bundle, used when CAFile is empty
 	ServerName string        // optional override; defaults to URL host
 	Insecure   bool          // tests only
 	Timeout    time.Duration // dial timeout
+}
+
+// expandPath expands a leading "~" and $VAR references in a user-supplied path.
+// A shell expands these before exec, but the launcher and config files pass the
+// string through verbatim.
+func expandPath(p string) string {
+	p = os.ExpandEnv(p)
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return p
+		}
+		if p == "~" {
+			return home
+		}
+		return filepath.Join(home, p[2:])
+	}
+	return p
 }
 
 // NewTLSDialer builds a Dialer that verifies the relay certificate.
@@ -347,14 +375,21 @@ func NewTLSDialer(cfg TLSConfig) (Dialer, error) {
 		ServerName:         serverName,
 		InsecureSkipVerify: cfg.Insecure,
 	}
-	if cfg.CAFile != "" {
-		pemBytes, err := os.ReadFile(cfg.CAFile)
-		if err != nil {
-			return nil, fmt.Errorf("link: read CA file: %w", err)
+	if cfg.CAFile != "" || cfg.CAPEM != "" {
+		pemBytes := []byte(cfg.CAPEM)
+		source := "inline CA"
+		if cfg.CAFile != "" {
+			caFile := expandPath(cfg.CAFile)
+			data, err := os.ReadFile(caFile)
+			if err != nil {
+				return nil, fmt.Errorf("link: read CA file: %w", err)
+			}
+			pemBytes = data
+			source = caFile
 		}
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pemBytes) {
-			return nil, fmt.Errorf("link: no certificates in %s", cfg.CAFile)
+			return nil, fmt.Errorf("link: no certificates in %s", source)
 		}
 		tlsCfg.RootCAs = pool
 	}

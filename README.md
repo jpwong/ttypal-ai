@@ -15,9 +15,10 @@ device over TLS.
 - Rotating console log with per-line timestamps
 - JSON control API (Unix socket; loopback TCP with a per-session token on Windows)
 - Session discovery for `send` / `tail` / `status` / `ctl`
-- Remote serial: `relay` (server), `bridge` (tester PC), `attach` (developer PC)
-- Mouse-driven launcher (`ttypal-launcher`) with grouped config pages, mode help,
-  a live session list and a copyable command preview
+- Remote serial: `relay` (server), `bridge` (tester PC), `attach` (developer PC),
+  platform/endpoint ids and pairing invites
+- Mouse-driven launcher (`ttypal-launcher`) with a pairing page, profile
+  dropdowns, mode help, a live session list and a copyable command preview
 - AI agent skill for serial debugging
 
 ## Install
@@ -114,7 +115,7 @@ ttypal ls
 ttypal status -S _dev_ttyUSB0
 ttypal send   -S _dev_ttyUSB0 --wait --prompt '# ' 'uname -a'
 ttypal ctl    -S _dev_ttyUSB0 bridge on --relay tls://relay:7443 \
-  --device tester-01/sv15 --token "$TTYPAL_BRIDGE_TOKEN"
+  --platform lab-pc --endpoint sv15 --token "$TTYPAL_BRIDGE_TOKEN"
 ttypal ctl    -S _dev_ttyUSB0 share ro
 ttypal tail   -S _dev_ttyUSB0 --last 4096
 ttypal stop   -S _dev_ttyUSB0
@@ -130,17 +131,24 @@ are documented in [docs/manual.md](docs/manual.md#control-api).
 # Relay host (Linux)
 ttypal relay --config /etc/ttypal/relay.toml
 
-# Tester PC: expose a local port outbound to the relay
-ttypal bridge --config ttypal-bridge.toml
+# Admin: mint a pairing invite for a credential
+ttypal relay invite --config /etc/ttypal/relay.toml --credential lab-pc
 
-# Developer PC: attach through the relay
-ttypal attach --relay tls://relay.example:7443 \
-  --device tester-01/sv15 --token "$TTYPAL_REMOTE_TOKEN"
+# Tester/developer PC: import the invite once
+ttypal pair 'ttypal://pair/...'
+
+# Tester PC: expose one endpoint outbound to the relay
+ttypal bridge lab-pc --endpoint sv15
+
+# Developer PC: attach to a remote endpoint
+ttypal attach lab-pc/sv15
 ```
 
-A bridge connects outbound, so the tester PC needs no inbound port. Attach opens
-the usual local session, so the raw console, control API, `send` and `tail` work
-the same way as for a local port. Design: [docs/remote-serial-design.md](docs/remote-serial-design.md).
+A relay address is `platform_id/endpoint_id`; one endpoint is one bridge
+process and one connection. A bridge connects outbound, so the tester PC needs
+no inbound port. Attach opens the usual local session, so the raw console,
+control API, `send` and `tail` work the same way as for a local port. Design:
+[docs/remote-serial-design.md](docs/remote-serial-design.md).
 
 ## AI agent integration
 

@@ -10,34 +10,32 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/jpwong/ttypal-ai/internal/protocol"
 )
 
-// Tokens is the token/ACL file (design section 7.6).
+// Tokens is the relay credential table. One credential can publish endpoints,
+// consume endpoints, or both; the relay is the only authority for those
+// permissions.
 type Tokens struct {
-	Devices map[string]DeviceACL `toml:"devices"`
-	Clients map[string]ClientACL `toml:"clients"`
+	Credentials map[string]Credential `toml:"credentials"`
 }
 
-// DeviceACL grants one bridge token access to one device id. Clients, when not
-// empty, is an additional allowlist: only the named clients may attach to this
-// device even if their own device patterns match.
-type DeviceACL struct {
-	Token   string   `toml:"token"`
-	Clients []string `toml:"clients"`
+// Credential is one token with its publish and consume scopes.
+type Credential struct {
+	Token   string           `toml:"token"`
+	Publish []protocol.Scope `toml:"publish"`
+	Consume []protocol.Scope `toml:"consume"`
 }
 
-// ClientACL grants one client token access to device patterns.
-type ClientACL struct {
-	Token   string   `toml:"token"`
-	Devices []string `toml:"devices"`
-	Mode    string   `toml:"mode"` // rw or ro; empty means ro
-}
+// Scope re-exports the wire scope so relay code and tokens.toml share one type.
+type Scope = protocol.Scope
 
-// placeholderPrefix marks the tokens shipped in tokens.toml.example. Accepting
-// them would publish a working credential in the repository.
+// placeholderPrefix marks tokens shipped in tokens.toml.example. Accepting them
+// would publish a working credential in the repository.
 const placeholderPrefix = "REPLACE"
 
-// LoadTokens reads and validates the tokens file.
+// LoadTokens reads and validates the credential file.
 func LoadTokens(file string) (Tokens, error) {
 	var t Tokens
 	if file == "" {
@@ -49,124 +47,146 @@ func LoadTokens(file string) (Tokens, error) {
 	if _, err := toml.DecodeFile(file, &t); err != nil {
 		return t, fmt.Errorf("relay: parse %s: %w", file, err)
 	}
-	if len(t.Devices) == 0 || len(t.Clients) == 0 {
-		return t, fmt.Errorf("relay: tokens file must define at least one device and one client")
+	if len(t.Credentials) == 0 {
+		return t, fmt.Errorf("relay: tokens file must define at least one credential")
 	}
 
-	seen := make(map[string]string, len(t.Devices)+len(t.Clients))
-	claim := func(kind, name, token string) error {
-		if strings.TrimSpace(token) == "" {
-			return fmt.Errorf("relay: %s %q has an empty token", kind, name)
+	seen := make(map[string]string, len(t.Credentials))
+	for _, name := range sortedKeys(t.Credentials) {
+		c := t.Credentials[name]
+		if strings.TrimSpace(name) == "" {
+			return t, fmt.Errorf("relay: credential name must not be empty")
 		}
-		if strings.HasPrefix(token, placeholderPrefix) {
-			return fmt.Errorf("relay: %s %q still uses the %s* placeholder token", kind, name, placeholderPrefix)
+		if !protocol.ValidName(name) {
+			return t, fmt.Errorf("relay: credential name %q is invalid", name)
 		}
-		if prev, dup := seen[token]; dup {
-			return fmt.Errorf("relay: %s %q reuses the token of %s; tokens must be unique", kind, name, prev)
+		if strings.TrimSpace(c.Token) == "" {
+			return t, fmt.Errorf("relay: credential %q has an empty token", name)
 		}
-		seen[token] = kind + " " + name
-		return nil
-	}
-
-	for _, id := range sortedKeys(t.Devices) {
-		if err := claim("device", id, t.Devices[id].Token); err != nil {
-			return t, err
+		if strings.HasPrefix(c.Token, placeholderPrefix) {
+			return t, fmt.Errorf("relay: credential %q still uses the %s* placeholder token", name, placeholderPrefix)
 		}
-	}
-	for _, name := range sortedKeys(t.Clients) {
-		c := t.Clients[name]
-		if err := claim("client", name, c.Token); err != nil {
-			return t, err
+		if prev, dup := seen[c.Token]; dup {
+			return t, fmt.Errorf("relay: credential %q reuses the token of %q; tokens must be unique", name, prev)
 		}
-		if c.Mode != "" && c.Mode != "rw" && c.Mode != "ro" {
-			return t, fmt.Errorf("relay: client %q mode must be rw or ro", name)
+		seen[c.Token] = name
+		if len(c.Publish)+len(c.Consume) == 0 {
+			return t, fmt.Errorf("relay: credential %q has no publish or consume scope", name)
 		}
-		if len(c.Devices) == 0 {
-			return t, fmt.Errorf("relay: client %q has no device patterns", name)
+		for _, scope := range c.Publish {
+			if err := validateScope(name, "publish", scope, false); err != nil {
+				return t, err
+			}
 		}
-		for _, pattern := range c.Devices {
-			if _, err := path.Match(strings.TrimSpace(pattern), "probe"); err != nil {
-				return t, fmt.Errorf("relay: client %q has an invalid device pattern %q: %w", name, pattern, err)
+		for _, scope := range c.Consume {
+			if err := validateScope(name, "consume", scope, true); err != nil {
+				return t, err
 			}
 		}
 	}
 	return t, nil
 }
 
-// tokenEqual compares two tokens without leaking length or prefix through
-// timing: both sides are hashed first so the comparison is over fixed-size
-// digests.
+func validateScope(name, kind string, s protocol.Scope, consume bool) error {
+	if !protocol.ValidName(s.Platform) {
+		return fmt.Errorf("relay: credential %q has an invalid %s platform %q", name, kind, s.Platform)
+	}
+	if len(s.Endpoints) == 0 {
+		return fmt.Errorf("relay: credential %q %s scope for %q has no endpoints", name, kind, s.Platform)
+	}
+	for _, pattern := range s.Endpoints {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			return fmt.Errorf("relay: credential %q %s scope for %q has an empty endpoint pattern", name, kind, s.Platform)
+		}
+		if strings.ContainsRune(pattern, '/') {
+			return fmt.Errorf("relay: credential %q has an invalid %s endpoint pattern %q", name, kind, pattern)
+		}
+		if _, err := path.Match(pattern, "probe"); err != nil {
+			return fmt.Errorf("relay: credential %q has an invalid %s endpoint pattern %q: %w", name, kind, pattern, err)
+		}
+	}
+	if consume {
+		if s.Mode != "" && s.Mode != "rw" && s.Mode != "ro" {
+			return fmt.Errorf("relay: credential %q consume mode must be rw or ro", name)
+		}
+	} else if s.Mode != "" {
+		return fmt.Errorf("relay: credential %q publish scope must not set mode", name)
+	}
+	return nil
+}
+
+// tokenEqual compares tokens without leaking length or prefix through timing.
 func tokenEqual(a, b string) bool {
 	ha := sha256.Sum256([]byte(a))
 	hb := sha256.Sum256([]byte(b))
 	return subtle.ConstantTimeCompare(ha[:], hb[:]) == 1
 }
 
-// DeviceAuth returns the device ACL for id/token.
-func (t Tokens) DeviceAuth(id, token string) (DeviceACL, bool) {
-	d, ok := t.Devices[id]
-	if !ok || !tokenEqual(d.Token, token) {
-		return DeviceACL{}, false
-	}
-	return d, true
-}
-
-// ClientAuth returns the client name and ACL for a token. Iteration is over
-// sorted names so a duplicated token (which LoadTokens rejects) still resolves
-// deterministically for Tokens built in code.
-func (t Tokens) ClientAuth(token string) (string, ClientACL, bool) {
-	for _, name := range sortedKeys(t.Clients) {
-		if c := t.Clients[name]; tokenEqual(c.Token, token) {
+// Auth resolves a token to its credential. Iteration is over sorted names so a
+// duplicated token (which LoadTokens rejects) still resolves deterministically
+// for Tokens built in code.
+func (t Tokens) Auth(token string) (string, Credential, bool) {
+	for _, name := range sortedKeys(t.Credentials) {
+		c := t.Credentials[name]
+		if tokenEqual(c.Token, token) {
 			return name, c, true
 		}
 	}
-	return "", ClientACL{}, false
+	return "", Credential{}, false
 }
 
-// AllowsClient reports whether the device entry lists name. An empty list means
-// "no device-side restriction": the client's own patterns decide.
-func (d DeviceACL) AllowsClient(name string) bool {
-	if len(d.Clients) == 0 {
-		return true
-	}
-	for _, c := range d.Clients {
-		if c == name {
+// CredentialFor returns a credential by name.
+func (t Tokens) CredentialFor(name string) (Credential, bool) {
+	c, ok := t.Credentials[name]
+	return c, ok
+}
+
+// CanPublish reports whether the credential may publish endpoint on platform.
+func (c Credential) CanPublish(platform, endpoint string) bool {
+	return scopeAllows(c.Publish, platform, endpoint, "")
+}
+
+// CanConsume reports whether the credential may attach to endpoint with mode.
+func (c Credential) CanConsume(platform, endpoint, mode string) bool {
+	return scopeAllows(c.Consume, platform, endpoint, mode)
+}
+
+// CanSee reports whether LIST may show endpoint on platform.
+func (c Credential) CanSee(platform, endpoint string) bool {
+	return c.CanPublish(platform, endpoint) || scopeAllows(c.Consume, platform, endpoint, "ro")
+}
+
+func scopeAllows(scopes []protocol.Scope, platform, endpoint, mode string) bool {
+	for _, s := range scopes {
+		if s.Platform != platform {
+			continue
+		}
+		if !scopeAllowsEndpoint(s, endpoint) {
+			continue
+		}
+		switch mode {
+		case "", "ro":
 			return true
+		case "rw":
+			if s.Mode == "rw" {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// Allows reports whether the client ACL covers deviceID.
-func (c ClientACL) Allows(deviceID string) bool {
-	for _, pattern := range c.Devices {
-		ok, err := path.Match(strings.TrimSpace(pattern), deviceID)
-		if err == nil && ok {
+func scopeAllowsEndpoint(s protocol.Scope, endpoint string) bool {
+	for _, pattern := range s.Endpoints {
+		if pattern == "*" {
+			return true
+		}
+		if ok, err := path.Match(strings.TrimSpace(pattern), endpoint); err == nil && ok {
 			return true
 		}
 	}
 	return false
-}
-
-// AllowsMode reports whether the ACL permits the requested mode. An ACL without
-// an explicit mode is read-only: write access must be granted deliberately.
-func (c ClientACL) AllowsMode(mode string) bool {
-	switch mode {
-	case "", "ro":
-		return true
-	case "rw":
-		return c.Mode == "rw"
-	default:
-		return false
-	}
-}
-
-// EffectiveMode returns the mode a client gets when it does not request one.
-func (c ClientACL) EffectiveMode() string {
-	if c.Mode == "rw" {
-		return "rw"
-	}
-	return "ro"
 }
 
 func sortedKeys[V any](m map[string]V) []string {

@@ -84,7 +84,7 @@ func (p *publisher) OnSerialStatus(st pump.Status) {
 
 // Configure sets or replaces the relay settings at runtime. The bridge must be
 // stopped while changing the configuration.
-func (p *publisher) Configure(relayURL, deviceID, token, caFile string, insecure bool) error {
+func (p *publisher) Configure(relayURL, platformID, endpointID, token, caFile string, insecure bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.disabled {
@@ -95,8 +95,9 @@ func (p *publisher) Configure(relayURL, deviceID, token, caFile string, insecure
 	}
 	cfg := config.Default()
 	cfg.Serial = p.serial
+	cfg.Platform.ID = platformID
+	cfg.Endpoint.ID = endpointID
 	cfg.Relay.URL = relayURL
-	cfg.Relay.DeviceID = deviceID
 	cfg.Relay.Token = token
 	cfg.Relay.CAFile = caFile
 	cfg.Relay.Insecure = insecure
@@ -128,7 +129,7 @@ func (p *publisher) SetEnabled(on bool) error {
 			return errors.New("re-sharing a remote attachment is not allowed")
 		}
 		if !p.configured {
-			return errors.New("bridge is not configured (missing --bridge-relay/--bridge-device/--bridge-token)")
+			return errors.New("bridge is not configured (missing --bridge-relay/--bridge-platform/--bridge-endpoint/--bridge-token)")
 		}
 		if p.cancel != nil {
 			return nil
@@ -148,7 +149,7 @@ func (p *publisher) SetEnabled(on bool) error {
 		if p.cfg.Relay.Insecure {
 			p.log.Warn("relay TLS verification is disabled (insecure); do not use this in production")
 		}
-		p.log.Info("bridge publisher starting", "device_id", p.cfg.Relay.DeviceID, "relay", p.cfg.Relay.URL)
+		p.log.Info("bridge publisher starting", "platform", p.cfg.Platform.ID, "endpoint", p.cfg.Endpoint.ID, "relay", p.cfg.Relay.URL)
 		go func() {
 			err := rt.Run(ctx)
 			p.mu.Lock()
@@ -186,7 +187,8 @@ func (p *publisher) Status() api.BridgeStatus {
 		st.State = "running"
 	}
 	if p.configured {
-		st.DeviceID = p.cfg.Relay.DeviceID
+		st.PlatformID = p.cfg.Platform.ID
+		st.EndpointID = p.cfg.Endpoint.ID
 		st.Relay = p.cfg.Relay.URL
 	}
 	return st

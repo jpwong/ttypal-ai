@@ -39,7 +39,7 @@ internal/
 
 A **session** is one process that owns a byte source. It has:
 
-- a name (default: sanitized port or device id),
+- a name (default: sanitized port or `platform/endpoint`),
 - a history ring of the last `history_bytes` (8 MiB by default),
 - a fan-out to subscribers (raw console, follow mode, API, bridge publisher),
 - a console log,
@@ -121,12 +121,14 @@ completion marker.
 
 ## Remote serial
 
-- **relay** (`internal/relay`) is a TLS server. It authenticates bridges and
-  clients with per-device tokens, enforces ACLs and a single writer lease,
-  orchestrates replay, and forwards DATA/GAP/STATUS/TX frames.
-- **bridge** (`internal/bridge`) exposes one local serial port and connects
+- **relay** (`internal/relay`) is a TLS server. It authenticates bridge and
+  attach connections with credential publish/consume scopes, enforces a single
+  writer lease per endpoint, orchestrates replay, and forwards
+  DATA/GAP/STATUS/TX frames.
+- **bridge** (`internal/bridge`) exposes one local serial endpoint and connects
   outbound to a relay. It keeps the local ring, so an outage does not lose
   history.
+- `internal/connections` stores relay/credential profiles and pairing invites.
 - **attach** (`internal/remote`) is a session source: it replays history,
   follows live data, resumes with `from_seq` and `boot_id`, and can be
   read-only.
@@ -166,6 +168,11 @@ interaction goes through `send`, `ctl` and the control API.
 The launcher is a separate binary. `internal/launchui` renders the form with
 tview/tcell, builds the client's argv in `internal/launcher`, and then replaces
 itself with the client (`syscall.Exec` on POSIX, a waited child on Windows).
+The pairing page imports `ttypal://pair/...` invites through
+`internal/connections`; the remote and bridge pages select one of those profiles
+instead of asking for a relay URL, token and CA file. The remote page also
+queries `LIST_REQ` through `internal/remote` and offers online, idle endpoints in
+dropdowns.
 `ttypal` itself links no UI toolkit, so its startup never pays for terminal
 setup.
 

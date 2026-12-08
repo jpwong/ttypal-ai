@@ -8,10 +8,15 @@ import (
 )
 
 const minimalTOML = `
+[platform]
+id = "tester-01"
+
+[endpoint]
+id = "sv15"
+
 [relay]
 url = "tls://relay.example:7443"
 token = "secret"
-device_id = "tester-01/sv15"
 
 [serial]
 port = "COM7"
@@ -54,8 +59,8 @@ func TestLoadKeepsDefaultsForMissingKeys(t *testing.T) {
 	if cfg.Buffer.HistoryBytes != 8<<20 {
 		t.Fatalf("defaults not preserved: %+v", cfg.Buffer)
 	}
-	if cfg.Relay.DeviceID != "tester-01/sv15" {
-		t.Fatalf("device id = %q", cfg.Relay.DeviceID)
+	if cfg.Platform.ID != "tester-01" || cfg.Endpoint.ID != "sv15" {
+		t.Fatalf("platform/endpoint = %q/%q", cfg.Platform.ID, cfg.Endpoint.ID)
 	}
 }
 
@@ -76,7 +81,10 @@ func TestValidation(t *testing.T) {
 		mod  func(*Config)
 		want string
 	}{
-		{"missing device", func(c *Config) { c.Relay.DeviceID = "" }, "device_id"},
+		{"missing platform", func(c *Config) { c.Platform.ID = "" }, "platform.id"},
+		{"invalid platform", func(c *Config) { c.Platform.ID = "a/b" }, "platform.id"},
+		{"missing endpoint", func(c *Config) { c.Endpoint.ID = "" }, "endpoint.id"},
+		{"invalid endpoint", func(c *Config) { c.Endpoint.ID = "a/b" }, "endpoint.id"},
 		{"missing token", func(c *Config) { c.Relay.Token = "" }, "token"},
 		{"bad scheme", func(c *Config) { c.Relay.URL = "tcp://relay:7443" }, "tls://"},
 		{"bad baud", func(c *Config) { c.Serial.Baud = 0 }, "baud"},
@@ -86,7 +94,9 @@ func TestValidation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := Default()
-			cfg.Relay = Relay{URL: "tls://relay.example:7443", Token: "t", DeviceID: "d"}
+			cfg.Platform = Platform{ID: "lab-pc"}
+			cfg.Endpoint = Endpoint{ID: "sv15"}
+			cfg.Relay = Relay{URL: "tls://relay.example:7443", Token: "t"}
 			tc.mod(&cfg)
 			err := cfg.Validate()
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -98,7 +108,9 @@ func TestValidation(t *testing.T) {
 
 func TestValidateFillsZeroLimits(t *testing.T) {
 	cfg := Default()
-	cfg.Relay = Relay{URL: "tls://relay.example:7443", Token: "t", DeviceID: "d"}
+	cfg.Platform = Platform{ID: "lab-pc"}
+	cfg.Endpoint = Endpoint{ID: "sv15"}
+	cfg.Relay = Relay{URL: "tls://relay.example:7443", Token: "t"}
 	cfg.Buffer.MaxDataBytes = 0
 	cfg.Buffer.MaxReplayBytes = 0
 	cfg.Reconnect.MinDelayMS = 0
@@ -142,7 +154,9 @@ func TestValidationRejectsSilentMisconfiguration(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := Default()
-			cfg.Relay = Relay{URL: "tls://relay.example:7443", Token: "t", DeviceID: "d"}
+			cfg.Platform = Platform{ID: "lab-pc"}
+			cfg.Endpoint = Endpoint{ID: "sv15"}
+			cfg.Relay = Relay{URL: "tls://relay.example:7443", Token: "t"}
 			tc.mod(&cfg)
 			err := cfg.Validate()
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -174,10 +188,15 @@ send_queue_bytes = 262144
 func TestCAFilePathIsExpanded(t *testing.T) {
 	t.Setenv("TTYPAL_TEST_CA", "/etc/ssl/corp.pem")
 	body := `
+[platform]
+id = "tester-01"
+
+[endpoint]
+id = "sv15"
+
 [relay]
 url = "tls://relay.example:7443"
 token = "secret"
-device_id = "tester-01/sv15"
 ca_file = "%TTYPAL_TEST_CA%"
 
 [serial]

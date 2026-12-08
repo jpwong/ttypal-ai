@@ -143,18 +143,20 @@ relay 的鉴权、ACL、租约、转发和限流。
 |---|---|
 | `TestEndToEndForwarding` | bridge ↔ relay ↔ client 全链路 |
 | `TestBusySecondClient` | 单客户端占用时返回 busy |
-| `TestAuthAndOfflineErrors` | 错误 token / 离线设备 |
-| `TestUnknownDeviceIsNotFound` | 未知设备返回 not_found |
-| `TestListDevices` / `TestListResponseJSON` | LIST 按 ACL 过滤 |
+| `TestAuthAndOfflineErrors` | 错误 token / 离线 endpoint |
+| `TestPublishScopeDenied` | 只有 consume 权限的凭证不能 bridge |
+| `TestConsumeScopeDenied` | 没有 consume 权限的凭证不能 attach |
+| `TestUnknownEndpointIsOffline` | 自由命名下未知 endpoint 返回 offline |
+| `TestListEndpoints` / `TestListFiltersByScope` | LIST 按平台分组并按权限过滤 |
 | `TestLeaseExpires` | 写租约过期 |
-| `TestTokenACL` / `TestMissingACLModeIsReadOnly` | ACL 和默认只读 |
+| `TestCredentialScopes` / `TestMissingConsumeModeIsReadOnly` | publish/consume 权限和默认只读 |
 | `TestReadOnlyClientCannotWrite` | 只读客户端不能写 |
-| `TestDeviceClientAllowlist` | 设备级 client 白名单 |
 | `TestStreamStopPrecedesNextStreamStart` | 旧流先停再开新流 |
 | `TestClientPeerKeepsControlFramesAndByteBudget` | 控制帧不丢、DATA 按预算丢弃 |
 | `TestMaxConnections` | 最大连接数限制 |
-| `TestMultipleDevicesAreIsolated` | 多设备互不干扰 |
-| `TestLoadTokensRejectsBadFiles` | token 文件权限/格式校验 |
+| `TestMultipleEndpointsAreIsolated` | 同平台多 endpoint 互不干扰 |
+| `TestFreeEndpointName` | endpoint 名称由 bridge 自由选择 |
+| `TestLoadTokensRejectsBadFiles` | credentials 文件格式校验 |
 
 ## internal/remote
 
@@ -167,6 +169,8 @@ attach 作为本地会话源。
 | `TestBridgeGapDoesNotSkipUndeliveredReplay` | GAP 不跳过未交付回放 |
 | `TestReadOnlyModeRefusesWrites` | 只读模式拒绝写入 |
 | `TestRelayErrorsAreVisibleAndOnlyLeaseRevokesWrites` | 错误可见，只有租约错误降级 |
+| `TestListOnConn` | LIST_REQ 解析平台/endpoint |
+| `TestListOnConnError` | relay 错误码返回给调用方 |
 
 ## internal/config
 
@@ -180,6 +184,20 @@ bridge/relay 配置。
 | `TestValidation` / `TestValidateFillsZeroLimits` | 校验和上限补全 |
 | `TestUnknownKeysAndReservedValuesWarn` | 未知键和保留值给出警告 |
 | `TestExpandWindowsStyleEnv` | Windows 风格环境变量展开 |
+
+## internal/connections
+
+连接档案、token 优先级和邀请码。
+
+| 用例 | 说明 |
+|---|---|
+| `TestSaveLoadAndResolve` | 写入/读取 connections.toml 并解析默认档案 |
+| `TestResolvePrecedence` | flag > profile，CA `~` 展开 |
+| `TestResolveTokenFile` | token_file 读取并去除空白 |
+| `TestResolveUnknown` | 未知档案/默认档案报错 |
+| `TestInviteRoundTrip` | 邀请码编码/解码和 TLS 校验 |
+| `TestUpsertDefaults` | pair 写入时补 default |
+| `TestImportInvite` | 导入邀请码、重复覆盖、profile 列表排序 |
 | `TestCAFilePathIsExpanded` | CA 路径展开 |
 
 ## internal/app
@@ -198,6 +216,12 @@ bridge/relay 配置。
 |---|---|
 | `TestShellQuote` | POSIX 单引号转义、空格、单引号、URL |
 | `TestWindowsQuote` | Windows 空格和引号 |
+| `TestApplyRemoteTargetsFiltersAndSelects` | 自动过滤离线/busy endpoint 并选中第一个可用项 |
+| `TestApplyRemoteTargetsEmpty` | 无可用 endpoint 时下拉框为空 |
+| `TestApplyBridgeTargets` | 从 publish scope 自动选平台和精确 endpoint |
+| `TestApplyBridgeTargetsWildcardDoesNotFillEndpoint` | `*` 不自动填 endpoint |
+| `TestNewUIWithSavedRemoteMode` | 保存的 attach 模式启动不 panic |
+| `TestNewUIWithSavedBridgeMode` | 保存的 bridge 模式启动不 panic |
 
 ## internal/launcher
 
@@ -205,8 +229,12 @@ bridge/relay 配置。
 
 | 用例 | 说明 |
 |---|---|
-| `TestArgsClient` | client 参数、bridge 参数、token 走环境变量 |
-| `TestArgsAttach` | attach 参数、token 走环境变量 |
-| `TestValidateRejectsIncompleteConfig` | 空串口、非法时长、bridge/attach 缺字段被拒绝 |
+| `TestArgsClient` | client/bridge 使用 `--bridge-connection`，不导出 token |
+| `TestArgsAttach` | attach 使用 `--connection`，不导出 token |
+| `TestValidateRejectsIncompleteConfig` | 空串口、非法时长、缺连接档案/平台/endpoint 被拒绝 |
+| `TestConnectionProfilesDoNotExportTokens` | 连接档案不注入 TTYPAL_* 环境变量 |
+| `TestSessionNamePerMode` | local/attach/bridge 各自会话名和默认值 |
+| `TestFormScrollStateCountsItemsAndButtons` | 滚动条计算表单内容高度和偏移 |
+| `TestScrollBarClickMovesFocus` | 点击/拖动滚动条移动表单焦点 |
 | `TestEmptyTokensDoNotOverrideEnvironment` | 空 token 不覆盖已有环境变量 |
 | `TestCommandWorksForIncompleteForm` | 表单未完成时仍能生成预览命令 |

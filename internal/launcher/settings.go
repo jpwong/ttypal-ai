@@ -16,7 +16,7 @@ import (
 // the client and attach subcommands accept.
 type Settings struct {
 	// Mode selects the subcommand: "client" (local serial) or "attach"
-	// (remote device through a relay).
+	// (remote endpoint through a relay).
 	Mode string `json:"mode"`
 
 	// Local serial port.
@@ -26,9 +26,12 @@ type Settings struct {
 	PID          string `json:"pid,omitempty"`
 	SerialNumber string `json:"serial_number,omitempty"`
 
-	// Session, logging and API.
-	Session       string `json:"session,omitempty"`
-	Profile       string `json:"profile,omitempty"`
+	// Per-mode session names. Empty means the default for that mode.
+	LocalSession  string `json:"local_session,omitempty"`
+	AttachSession string `json:"attach_session,omitempty"`
+	BridgeSession string `json:"bridge_session,omitempty"`
+
+	// Logging and API.
 	LogDir        string `json:"log_dir,omitempty"`
 	LogRotateMB   int    `json:"log_rotate_mb"`
 	LogKeep       int    `json:"log_keep"`
@@ -42,38 +45,40 @@ type Settings struct {
 	Duration string `json:"duration,omitempty"`
 
 	// Bridge publishing (client only).
-	Bridge         bool   `json:"bridge"`
-	BridgeRelay    string `json:"relay,omitempty"`
-	BridgeDevice   string `json:"device,omitempty"`
-	BridgeToken    string `json:"token,omitempty"`
-	BridgeCA       string `json:"ca_file,omitempty"`
-	BridgeInsecure bool   `json:"insecure,omitempty"`
-	Share          string `json:"share"`
+	Bridge           bool   `json:"bridge"`
+	BridgeConnection string `json:"bridge_connection,omitempty"`
+	BridgePlatform   string `json:"bridge_platform,omitempty"`
+	BridgeEndpoint   string `json:"bridge_endpoint,omitempty"`
+	Share            string `json:"share"`
 
 	// Remote attach.
-	AttachRelay    string `json:"attach_relay,omitempty"`
-	AttachDevice   string `json:"attach_device,omitempty"`
-	AttachToken    string `json:"attach_token,omitempty"`
-	AttachCA       string `json:"attach_ca,omitempty"`
-	AttachInsecure bool   `json:"attach_insecure,omitempty"`
-	AttachMode     string `json:"attach_mode,omitempty"`
+	AttachConnection string `json:"attach_connection,omitempty"`
+	AttachPlatform   string `json:"attach_platform,omitempty"`
+	AttachEndpoint   string `json:"attach_endpoint,omitempty"`
+	AttachMode       string `json:"attach_mode,omitempty"`
 }
 
 // SessionName returns the discovery name the client or attach process will use.
 func (s Settings) SessionName() string {
-	name := strings.TrimSpace(s.Session)
-	if name != "" {
+	if s.Mode == "attach" {
+		if name := strings.TrimSpace(s.AttachSession); name != "" {
+			return name
+		}
+		return SanitizeName(s.AttachPlatform + "_" + s.AttachEndpoint)
+	}
+	if s.Bridge {
+		if name := strings.TrimSpace(s.BridgeSession); name != "" {
+			return name
+		}
+		return SanitizeName(s.Port)
+	}
+	if name := strings.TrimSpace(s.LocalSession); name != "" {
 		return name
 	}
-	if s.Mode == "attach" {
-		name = s.AttachDevice
-	} else {
-		name = s.Port
-	}
-	return SanitizeName(name)
+	return SanitizeName(s.Port)
 }
 
-// SanitizeName maps a port or device id to a session name.
+// SanitizeName maps a port or remote address to a session name.
 func SanitizeName(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -119,24 +124,6 @@ func cleanPath(s string) string {
 // command line all agree on one spelling.
 func (s *Settings) normalizePaths() {
 	s.LogDir = cleanPath(s.LogDir)
-	s.AttachCA = cleanPath(s.AttachCA)
-	s.BridgeCA = cleanPath(s.BridgeCA)
-}
-
-// validateCA rejects a CA bundle that cannot be read before the UI closes, so
-// the error is visible in the form instead of a one-line flash afterwards.
-func validateCA(path string) error {
-	if path == "" {
-		return nil
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("CA 文件无法读取（%v）：%s", err, path)
-	}
-	if fi.IsDir() {
-		return fmt.Errorf("CA 路径是目录，不是证书文件：%s", path)
-	}
-	return nil
 }
 
 // SettingsPath returns the per-user launcher settings file.
@@ -218,17 +205,17 @@ func (s Settings) Validate() error {
 	}
 	switch s.Mode {
 	case "attach":
-		if err := validateEndpoint("relay", s.AttachRelay); err != nil {
-			return err
+		if strings.TrimSpace(s.AttachConnection) == "" {
+			return fmt.Errorf("先到“配对”页导入邀请码，并选择连接档案")
 		}
-		if strings.TrimSpace(s.AttachDevice) == "" {
-			return fmt.Errorf("远程设备 ID 不能为空")
+		if strings.TrimSpace(s.AttachPlatform) == "" {
+			return fmt.Errorf("远程平台 ID 不能为空")
+		}
+		if strings.TrimSpace(s.AttachEndpoint) == "" {
+			return fmt.Errorf("远程 endpoint 不能为空")
 		}
 		if s.AttachMode != "rw" && s.AttachMode != "ro" {
 			return fmt.Errorf("远程模式必须是 rw 或 ro")
-		}
-		if err := validateCA(s.AttachCA); err != nil {
-			return err
 		}
 	case "client":
 		if s.Baud <= 0 {
@@ -241,36 +228,24 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("未知启动模式 %q", s.Mode)
 	}
 	if s.Bridge {
-		if err := validateEndpoint("bridge relay", s.BridgeRelay); err != nil {
-			return err
+		if strings.TrimSpace(s.BridgeConnection) == "" {
+			return fmt.Errorf("bridge 需要选择连接档案（先到“配对”页导入邀请码）")
 		}
-		if strings.TrimSpace(s.BridgeDevice) == "" {
-			return fmt.Errorf("bridge 需要设备 ID")
+		if strings.TrimSpace(s.BridgePlatform) == "" {
+			return fmt.Errorf("bridge 需要平台 ID")
+		}
+		if strings.TrimSpace(s.BridgeEndpoint) == "" {
+			return fmt.Errorf("bridge 需要 endpoint ID")
 		}
 		if s.Share != "rw" && s.Share != "ro" {
 			return fmt.Errorf("分享模式必须是 rw 或 ro")
 		}
-		if err := validateCA(s.BridgeCA); err != nil {
-			return err
-		}
 	}
 	return nil
 }
 
-func validateEndpoint(name, url string) error {
-	url = strings.TrimSpace(url)
-	if url == "" {
-		return fmt.Errorf("%s 不能为空", name)
-	}
-	if !strings.HasPrefix(url, "tls://") {
-		return fmt.Errorf("%s 必须以 tls:// 开头", name)
-	}
-	return nil
-}
-
-// Args builds the argv for the client binary (after the binary name) and the
-// extra environment entries. Tokens are passed through the environment so they
-// do not appear in the process table.
+// Args builds the argv for the client binary (after the binary name). Tokens
+// live in connections.toml and are never placed on the command line.
 func (s Settings) Args() ([]string, []string, error) {
 	if err := s.Validate(); err != nil {
 		return nil, nil, err
@@ -282,23 +257,15 @@ func (s Settings) Args() ([]string, []string, error) {
 // Command is Args without validation, used by the launcher's command preview
 // while the form is still incomplete.
 func (s Settings) Command() ([]string, []string) {
-	var args, env []string
+	var args []string
 	if s.Mode == "attach" {
 		args = append(args,
 			"attach",
-			"--relay", strings.TrimSpace(s.AttachRelay),
-			"--device", strings.TrimSpace(s.AttachDevice),
+			"--connection", strings.TrimSpace(s.AttachConnection),
+			"--platform", strings.TrimSpace(s.AttachPlatform),
+			"--endpoint", strings.TrimSpace(s.AttachEndpoint),
 			"--mode", s.AttachMode,
 		)
-		if s.AttachToken != "" {
-			env = append(env, "TTYPAL_REMOTE_TOKEN="+s.AttachToken)
-		}
-		if s.AttachCA != "" {
-			args = append(args, "--ca", cleanPath(s.AttachCA))
-		}
-		if s.AttachInsecure {
-			args = append(args, "--insecure")
-		}
 	} else {
 		args = append(args,
 			"client",
@@ -317,27 +284,22 @@ func (s Settings) Command() ([]string, []string) {
 		if s.Bridge {
 			args = append(args,
 				"--bridge",
-				"--bridge-relay", strings.TrimSpace(s.BridgeRelay),
-				"--bridge-device", strings.TrimSpace(s.BridgeDevice),
+				"--bridge-connection", strings.TrimSpace(s.BridgeConnection),
+				"--bridge-platform", strings.TrimSpace(s.BridgePlatform),
+				"--bridge-endpoint", strings.TrimSpace(s.BridgeEndpoint),
 				"--share", s.Share,
 			)
-			if s.BridgeToken != "" {
-				env = append(env, "TTYPAL_BRIDGE_TOKEN="+s.BridgeToken)
-			}
-			if s.BridgeCA != "" {
-				args = append(args, "--bridge-ca", cleanPath(s.BridgeCA))
-			}
-			if s.BridgeInsecure {
-				args = append(args, "--bridge-insecure")
-			}
 		}
 	}
 
-	if s.Session != "" {
-		args = append(args, "--session", s.Session)
+	session := s.LocalSession
+	if s.Mode == "attach" {
+		session = s.AttachSession
+	} else if s.Bridge {
+		session = s.BridgeSession
 	}
-	if s.Profile != "" {
-		args = append(args, "--profile", s.Profile)
+	if strings.TrimSpace(session) != "" {
+		args = append(args, "--session", strings.TrimSpace(session))
 	}
 	if s.LogDir != "" {
 		args = append(args, "--log-dir", cleanPath(s.LogDir))
@@ -362,5 +324,5 @@ func (s Settings) Command() ([]string, []string) {
 	if s.NoAPI {
 		args = append(args, "--no-api")
 	}
-	return args, env
+	return args, nil
 }

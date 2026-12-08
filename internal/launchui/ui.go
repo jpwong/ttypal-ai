@@ -1,11 +1,13 @@
 package launchui
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -14,28 +16,31 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/jpwong/ttypal-ai/internal/api"
+	"github.com/jpwong/ttypal-ai/internal/connections"
 	"github.com/jpwong/ttypal-ai/internal/launcher"
 	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"github.com/jpwong/ttypal-ai/internal/remote"
 	"github.com/jpwong/ttypal-ai/internal/serial"
 	"github.com/jpwong/ttypal-ai/internal/sessions"
 	"github.com/jpwong/ttypal-ai/internal/version"
 )
 
 const (
-	pageStart   = "start"
-	pageLocal   = "local"
-	pageRemote  = "remote"
-	pageLogging = "logging"
-	pageBridge  = "bridge"
+	pageLocal    = "local"
+	pageRemote   = "remote"
+	pageBridge   = "bridge"
+	pagePair     = "pair"
+	pageAdvanced = "advanced"
 )
 
-var pageOrder = []string{pageStart, pageLocal, pageRemote, pageLogging, pageBridge}
+var pageOrder = []string{pageLocal, pageRemote, pageBridge, pagePair, pageAdvanced}
 
 type widgets struct {
-	mode     *tview.DropDown
-	runMode  *tview.DropDown
-	duration *tview.InputField
-	noAPI    *tview.Checkbox
+	localRunMode  *tview.DropDown
+	attachRunMode *tview.DropDown
+	bridgeRunMode *tview.DropDown
+	duration      *tview.InputField
+	noAPI         *tview.Checkbox
 
 	port       *tview.DropDown
 	portManual *tview.InputField
@@ -44,29 +49,30 @@ type widgets struct {
 	pid        *tview.InputField
 	serialNum  *tview.InputField
 
-	attachRelay    *tview.InputField
-	attachDevice   *tview.InputField
-	attachToken    *tview.InputField
-	attachCA       *tview.InputField
-	attachMode     *tview.DropDown
-	attachInsecure *tview.Checkbox
+	attachConnection *tview.DropDown
+	attachPlatform   *tview.DropDown
+	attachEndpoint   *tview.DropDown
+	attachMode       *tview.DropDown
 
-	session    *tview.InputField
-	profile    *tview.InputField
-	logDir     *tview.InputField
-	logRotate  *tview.InputField
-	logKeep    *tview.InputField
-	logStamps  *tview.Checkbox
-	logTimeFmt *tview.InputField
-	lastN      *tview.InputField
+	pairInvite *tview.InputField
 
-	bridge         *tview.Checkbox
-	bridgeRelay    *tview.InputField
-	bridgeDevice   *tview.InputField
-	bridgeToken    *tview.InputField
-	bridgeCA       *tview.InputField
-	bridgeInsecure *tview.Checkbox
-	share          *tview.DropDown
+	localSession  *tview.InputField
+	attachSession *tview.InputField
+	bridgeSession *tview.InputField
+	logDir        *tview.InputField
+	logRotate     *tview.InputField
+	logKeep       *tview.InputField
+	logStamps     *tview.Checkbox
+	logTimeFmt    *tview.InputField
+	lastN         *tview.InputField
+
+	bridgeConnection *tview.DropDown
+	bridgePlatform   *tview.DropDown
+	bridgeEndpoint   *tview.InputField
+	bridgePort       *tview.DropDown
+	bridgePortManual *tview.InputField
+	bridgeBaud       *tview.InputField
+	share            *tview.DropDown
 }
 
 // UI is the launcher screen. It only builds a command line: the raw console is
@@ -75,6 +81,21 @@ type UI struct {
 	app      *tview.Application
 	settings launcher.Settings
 	ports    []serial.Info
+
+	connections     connections.File
+	connectionsPath string
+	activePage      string
+	headless        bool
+	syncingRunMode  bool
+	serialPort      string
+	serialBaud      int
+	remotePlatforms []string
+	remoteEndpoints map[string][]string
+	remoteGen       int
+	bridgePlatforms []string
+	bridgeEndpoints map[string][]string
+	bridgeGen       int
+	remoteReady     bool
 
 	rootPages *tview.Pages
 	nav       *tview.List
@@ -98,13 +119,25 @@ type UI struct {
 	done    chan struct{}
 }
 
-func newUI(st launcher.Settings, ports []serial.Info) *UI {
+func newUI(st launcher.Settings, ports []serial.Info, conns connections.File, connPath string) *UI {
+	active := pageLocal
+	if st.Mode == "attach" {
+		active = pageRemote
+	} else if st.Bridge {
+		active = pageBridge
+	}
 	u := &UI{
-		app:      tview.NewApplication(),
-		settings: st,
-		ports:    ports,
-		forms:    map[string]*tview.Form{},
-		done:     make(chan struct{}),
+		app:             tview.NewApplication(),
+		settings:        st,
+		ports:           ports,
+		connections:     conns,
+		connectionsPath: connPath,
+		activePage:      active,
+		headless:        st.Headless,
+		serialPort:      st.Port,
+		serialBaud:      st.Baud,
+		forms:           map[string]*tview.Form{},
+		done:            make(chan struct{}),
 	}
 	u.build()
 	return u
@@ -121,16 +154,24 @@ func (u *UI) build() {
 
 	u.nav = tview.NewList().ShowSecondaryText(false).SetHighlightFullLine(true)
 	u.nav.SetBorder(true).SetTitle(" 配置 ")
-	u.nav.AddItem("启动方式", "前台/后台、运行时长", '1', nil)
-	u.nav.AddItem("本地串口", "端口、波特率、自动识别", '2', nil)
-	u.nav.AddItem("远程连接", "relay / 设备 token", '3', nil)
-	u.nav.AddItem("会话与日志", "会话名、日志轮转", '4', nil)
-	u.nav.AddItem("Bridge 发布", "把串口共享给远端", '5', nil)
+	u.nav.AddItem("本地串口", "端口、波特率、启动方式", '1', nil)
+	u.nav.AddItem("远程连接", "连接档案、平台、endpoint", '2', nil)
+	u.nav.AddItem("Bridge 发布", "把串口共享给远端", '3', nil)
+	u.nav.AddItem("配对", "导入 ttypal://pair 邀请码", '4', nil)
+	u.nav.AddItem("高级", "运行时长、日志、控制 API", '5', nil)
 	u.nav.SetChangedFunc(func(index int, _, _ string, _ rune) {
 		name := pageOrder[index]
+		u.syncSerialPages(u.activePage, name)
+		u.activePage = name
 		u.pages.SwitchToPage(name)
 		u.setHelpFor(name)
 		u.refreshCommandPreview()
+		if name == pageRemote {
+			u.refreshRemoteTargets()
+		}
+		if name == pageBridge {
+			u.refreshBridgeTargets()
+		}
 	})
 	u.nav.SetSelectedFunc(func(index int, _, _ string, _ rune) {
 		if f := u.forms[pageOrder[index]]; f != nil {
@@ -139,14 +180,20 @@ func (u *UI) build() {
 	})
 
 	u.pages = tview.NewPages()
-	u.forms[pageStart] = u.buildStartPage()
 	u.forms[pageLocal] = u.buildLocalPage()
 	u.forms[pageRemote] = u.buildRemotePage()
-	u.forms[pageLogging] = u.buildLoggingPage()
 	u.forms[pageBridge] = u.buildBridgePage()
+	u.forms[pagePair] = u.buildPairPage()
+	u.forms[pageAdvanced] = u.buildAdvancedPage()
 	u.cmdView = u.buildCommandView()
 	for _, name := range pageOrder {
-		u.pages.AddPage(name, u.page(name), true, name == pageStart)
+		u.pages.AddPage(name, u.page(name), true, name == u.activePage)
+	}
+	for i, name := range pageOrder {
+		if name == u.activePage {
+			u.nav.SetCurrentItem(i)
+			break
+		}
 	}
 
 	header := tview.NewTextView().SetDynamicColors(true)
@@ -187,8 +234,8 @@ func (u *UI) build() {
 	u.app.EnableMouse(true)
 	u.app.SetFocus(u.nav)
 	u.refreshSessions()
-	u.setHelpFor(pageStart)
-	u.setStatus("[gray]提示：先用左侧配置好参数，再按 F5（或点击“启动”）。[-]")
+	u.setHelpFor(u.activePage)
+	u.setStatus("[gray]提示：在本地/远程/Bridge 页配置好后按 F5；高级选项在“高级”页。[-]")
 }
 
 func (u *UI) page(name string) tview.Primitive {
@@ -197,8 +244,11 @@ func (u *UI) page(name string) tview.Primitive {
 		u.app.SetFocus(u.nav)
 		u.refreshCommandPreview()
 	})
+	formBox := tview.NewFlex().SetDirection(tview.FlexColumn)
+	formBox.AddItem(form, 0, 1, true)
+	formBox.AddItem(newFormScrollBar(form), 1, 0, false)
 	box := tview.NewFlex().SetDirection(tview.FlexRow)
-	box.AddItem(form, 0, 3, true)
+	box.AddItem(formBox, 0, 3, true)
 	box.AddItem(u.help, 0, 2, false)
 	return box
 }
@@ -374,7 +424,7 @@ func (u *UI) start(headless bool) {
 		return
 	}
 	if headless {
-		u.w.runMode.SetCurrentOption(1)
+		u.setRunMode(1)
 	}
 	s, err := u.collect()
 	if err != nil {
@@ -404,47 +454,48 @@ func (u *UI) start(headless bool) {
 // collect reads every widget into a Settings and validates it.
 func (u *UI) collect() (launcher.Settings, error) {
 	s := u.settings
-	modeIdx, _ := u.w.mode.GetCurrentOption()
-	if modeIdx == 1 {
-		s.Mode = "attach"
-	} else {
+	switch u.activePage {
+	case pageLocal:
 		s.Mode = "client"
+		s.Bridge = false
+	case pageRemote:
+		s.Mode = "attach"
+		s.Bridge = false
+	case pageBridge:
+		s.Mode = "client"
+		s.Bridge = true
+	default:
+		return s, fmt.Errorf("请先进入 本地串口 / 远程连接 / Bridge 发布 页再启动")
 	}
-	if idx, _ := u.w.runMode.GetCurrentOption(); idx == 1 {
-		s.Headless = true
-	} else {
-		s.Headless = false
-	}
+	s.Headless = u.headless
 	s.Duration = strings.TrimSpace(u.w.duration.GetText())
 	s.NoAPI = u.w.noAPI.IsChecked()
 
-	s.Port = strings.TrimSpace(u.w.portManual.GetText())
-	if s.Port == "" {
-		_, s.Port = u.w.port.GetCurrentOption()
+	serialPage := pageLocal
+	if u.activePage == pageBridge {
+		serialPage = pageBridge
+	}
+	s.Port, s.Baud = u.readSerialPage(serialPage)
+	if s.Mode == "client" && s.Baud <= 0 {
+		return s, fmt.Errorf("波特率必须是大于 0 的整数")
 	}
 	var err error
-	if s.Mode == "client" {
-		if s.Baud, err = parseIntField(u.w.baud, "波特率"); err != nil {
-			return s, err
-		}
-	}
 	s.VID = strings.TrimSpace(u.w.vid.GetText())
 	s.PID = strings.TrimSpace(u.w.pid.GetText())
 	s.SerialNumber = strings.TrimSpace(u.w.serialNum.GetText())
 
-	s.AttachRelay = strings.TrimSpace(u.w.attachRelay.GetText())
-	s.AttachDevice = strings.TrimSpace(u.w.attachDevice.GetText())
-	s.AttachToken = strings.TrimSpace(u.w.attachToken.GetText())
-	s.AttachCA = strings.TrimSpace(u.w.attachCA.GetText())
-	s.AttachInsecure = u.w.attachInsecure.IsChecked()
+	s.AttachConnection = dropDownValue(u.w.attachConnection)
+	s.AttachPlatform = dropDownValue(u.w.attachPlatform)
+	s.AttachEndpoint = dropDownValue(u.w.attachEndpoint)
 	if mode, _ := u.w.attachMode.GetCurrentOption(); mode == 1 {
 		s.AttachMode = "ro"
 	} else {
 		s.AttachMode = "rw"
 	}
 
-	s.Session = strings.TrimSpace(u.w.session.GetText())
-	s.Profile = strings.TrimSpace(u.w.profile.GetText())
+	s.LocalSession = strings.TrimSpace(u.w.localSession.GetText())
+	s.AttachSession = strings.TrimSpace(u.w.attachSession.GetText())
+	s.BridgeSession = strings.TrimSpace(u.w.bridgeSession.GetText())
 	s.LogDir = strings.TrimSpace(u.w.logDir.GetText())
 	if s.LogRotateMB, err = parseIntField(u.w.logRotate, "日志轮转 MiB"); err != nil {
 		return s, err
@@ -464,12 +515,9 @@ func (u *UI) collect() (launcher.Settings, error) {
 		s.LastN = 0
 	}
 
-	s.Bridge = s.Mode == "client" && u.w.bridge.IsChecked()
-	s.BridgeRelay = strings.TrimSpace(u.w.bridgeRelay.GetText())
-	s.BridgeDevice = strings.TrimSpace(u.w.bridgeDevice.GetText())
-	s.BridgeToken = strings.TrimSpace(u.w.bridgeToken.GetText())
-	s.BridgeCA = strings.TrimSpace(u.w.bridgeCA.GetText())
-	s.BridgeInsecure = u.w.bridgeInsecure.IsChecked()
+	s.BridgeConnection = dropDownValue(u.w.bridgeConnection)
+	s.BridgePlatform = dropDownValue(u.w.bridgePlatform)
+	s.BridgeEndpoint = strings.TrimSpace(u.w.bridgeEndpoint.GetText())
 	if mode, _ := u.w.share.GetCurrentOption(); mode == 1 {
 		s.Share = "ro"
 	} else {
@@ -491,42 +539,266 @@ func parseIntField(f *tview.InputField, name string) (int, error) {
 	return v, nil
 }
 
-func (u *UI) syncEnabled() {
-	if u.w.port == nil || u.w.bridgeRelay == nil {
-		// Called from a DropDown callback while the other pages are still being
-		// built; Run calls it again once everything exists.
+// reloadConnections re-reads connections.toml and refreshes the profile
+// dropdowns without losing a valid current selection.
+func (u *UI) reloadConnections() {
+	doc, err := connections.Load(u.connectionsPath)
+	if err != nil {
+		u.setStatus("[red]读取连接档案失败：" + err.Error())
 		return
 	}
-	attach := false
-	if idx, _ := u.w.mode.GetCurrentOption(); idx == 1 {
-		attach = true
-	}
+	u.connections = doc
+	u.refreshConnectionWidgets()
+}
 
-	// Never disable every item of a form: tview's Form.Focus recurses forever
-	// through disabled items and overflows the stack. The inactive page stays
-	// editable and the title says that it is not used in the current mode.
-	if f := u.forms[pageLocal]; f != nil {
-		if attach {
-			f.SetTitle(" 本地串口（当前为远程模式，此页不生效） ")
-		} else {
-			f.SetTitle(" 本地串口 ")
+func (u *UI) refreshConnectionWidgets() {
+	if u.w.attachConnection != nil {
+		value := dropDownValue(u.w.attachConnection)
+		if value == "" {
+			value = u.settings.AttachConnection
+		}
+		u.setAttachConnectionSelection(value)
+	}
+	if u.w.bridgeConnection != nil {
+		value := dropDownValue(u.w.bridgeConnection)
+		if value == "" {
+			value = u.settings.BridgeConnection
+		}
+		u.setBridgeConnectionSelection(value)
+	}
+}
+
+// importInvite reads one pasted invite, writes it to connections.toml and
+// refreshes the profile dropdowns. Importing several invites is supported:
+// each one creates or replaces its own named profile.
+// refreshRemoteTargets asks the selected relay profile which endpoints the
+// credential may consume. Only online, idle endpoints are offered, so attach
+// does not need a typed platform or endpoint.
+func (u *UI) refreshRemoteTargets() {
+	if !u.remoteReady || u.w.attachConnection == nil {
+		return
+	}
+	name := dropDownValue(u.w.attachConnection)
+	if name == "" {
+		u.remotePlatforms = nil
+		u.remoteEndpoints = nil
+		u.setPlatformOptions("")
+		u.setStatus("[yellow]先到“配对”页导入连接档案[-]")
+		return
+	}
+	res, err := u.connections.Resolve(name, "", "", "", "", false)
+	if err != nil {
+		u.setStatus("[red]读取连接档案失败：" + err.Error())
+		return
+	}
+	u.remoteGen++
+	gen := u.remoteGen
+	u.setStatus("[gray]正在读取 relay 上可 attach 的 endpoint…[-]")
+	go func() {
+		resp, err := remote.List(context.Background(), remote.ListOptions{
+			URL:        res.URL,
+			CAFile:     res.CAFile,
+			CAPEM:      res.CAPEM,
+			ServerName: res.ServerName,
+			Insecure:   res.Insecure,
+			Token:      res.Token,
+		})
+		u.app.QueueUpdateDraw(func() {
+			if gen != u.remoteGen {
+				return
+			}
+			if err != nil {
+				u.remotePlatforms = nil
+				u.remoteEndpoints = nil
+				u.setPlatformOptions("")
+				u.setStatus("[red]读取设备列表失败：" + err.Error())
+				return
+			}
+			if len(resp.Consume) == 0 {
+				u.remotePlatforms = nil
+				u.remoteEndpoints = nil
+				u.setPlatformOptions("")
+				u.setStatus("[yellow]该连接档案没有 consume 权限，请选择 client 档案[-]")
+				return
+			}
+			u.applyRemoteTargets(resp)
+		})
+	}()
+}
+
+func (u *UI) applyRemoteTargets(resp protocol.ListResponse) {
+	currentPlatform := dropDownValue(u.w.attachPlatform)
+	currentEndpoint := dropDownValue(u.w.attachEndpoint)
+
+	platforms := make([]string, 0, len(resp.Platforms))
+	endpoints := make(map[string][]string)
+	for _, p := range resp.Platforms {
+		for _, e := range p.Endpoints {
+			if !e.Online || e.Busy {
+				continue
+			}
+			if _, seen := endpoints[p.PlatformID]; !seen {
+				platforms = append(platforms, p.PlatformID)
+			}
+			endpoints[p.PlatformID] = append(endpoints[p.PlatformID], e.EndpointID)
 		}
 	}
-	if f := u.forms[pageRemote]; f != nil {
-		if attach {
-			f.SetTitle(" 远程设备 (attach) ")
-		} else {
-			f.SetTitle(" 远程设备 (attach)（当前为本地模式，此页不生效） ")
-		}
+	sort.Strings(platforms)
+	for platform := range endpoints {
+		sort.Strings(endpoints[platform])
 	}
+	u.remotePlatforms = platforms
+	u.remoteEndpoints = endpoints
+	u.setPlatformOptions(currentPlatform)
+	selectedPlatform := dropDownValue(u.w.attachPlatform)
+	u.setEndpointOptions(selectedPlatform, currentEndpoint)
 
-	bridgeOn := u.w.bridge.IsChecked()
-	u.w.bridgeRelay.SetDisabled(!bridgeOn)
-	u.w.bridgeDevice.SetDisabled(!bridgeOn)
-	u.w.bridgeToken.SetDisabled(!bridgeOn)
-	u.w.bridgeCA.SetDisabled(!bridgeOn)
-	u.w.bridgeInsecure.SetDisabled(!bridgeOn)
-	u.w.share.SetDisabled(!bridgeOn)
+	total := 0
+	for _, list := range endpoints {
+		total += len(list)
+	}
+	switch total {
+	case 0:
+		u.setStatus("[yellow]relay 上当前没有在线且空闲的 endpoint[-]")
+	default:
+		u.setStatus(fmt.Sprintf("[green]可选 endpoint：%d 个（平台 %d 个）[-]", total, len(platforms)))
+	}
+}
+
+// refreshBridgeTargets asks the selected relay profile which platforms it may
+// publish to. Endpoint names remain free-form inside those platforms.
+func (u *UI) refreshBridgeTargets() {
+	if !u.remoteReady || u.w.bridgeConnection == nil {
+		return
+	}
+	name := dropDownValue(u.w.bridgeConnection)
+	if name == "" {
+		u.bridgePlatforms = nil
+		u.bridgeEndpoints = nil
+		u.setBridgePlatformOptions("")
+		u.setStatus("[yellow]先到“配对”页导入连接档案[-]")
+		return
+	}
+	res, err := u.connections.Resolve(name, "", "", "", "", false)
+	if err != nil {
+		u.setStatus("[red]读取连接档案失败：" + err.Error())
+		return
+	}
+	u.bridgeGen++
+	gen := u.bridgeGen
+	u.setStatus("[gray]正在读取可发布平台…[-]")
+	go func() {
+		resp, err := remote.List(context.Background(), remote.ListOptions{
+			URL:        res.URL,
+			CAFile:     res.CAFile,
+			CAPEM:      res.CAPEM,
+			ServerName: res.ServerName,
+			Insecure:   res.Insecure,
+			Token:      res.Token,
+		})
+		u.app.QueueUpdateDraw(func() {
+			if gen != u.bridgeGen {
+				return
+			}
+			if err != nil {
+				u.bridgePlatforms = nil
+				u.bridgeEndpoints = nil
+				u.setBridgePlatformOptions("")
+				u.setStatus("[red]读取可发布平台失败：" + err.Error())
+				return
+			}
+			if len(resp.Publish) == 0 {
+				u.bridgePlatforms = nil
+				u.bridgeEndpoints = nil
+				u.setBridgePlatformOptions("")
+				u.setStatus("[yellow]该连接档案没有 publish 权限，请选择 tester 档案[-]")
+				return
+			}
+			u.applyBridgeTargets(resp)
+		})
+	}()
+}
+
+func (u *UI) applyBridgeTargets(resp protocol.ListResponse) {
+	currentPlatform := dropDownValue(u.w.bridgePlatform)
+	endpoint := strings.TrimSpace(u.w.bridgeEndpoint.GetText())
+
+	platforms := make([]string, 0, len(resp.Publish))
+	endpoints := make(map[string][]string)
+	for _, scope := range resp.Publish {
+		if _, seen := endpoints[scope.Platform]; !seen {
+			platforms = append(platforms, scope.Platform)
+		}
+		endpoints[scope.Platform] = append(endpoints[scope.Platform], scope.Endpoints...)
+	}
+	sort.Strings(platforms)
+	for platform := range endpoints {
+		sort.Strings(endpoints[platform])
+	}
+	u.bridgePlatforms = platforms
+	u.bridgeEndpoints = endpoints
+	u.setBridgePlatformOptions(currentPlatform)
+
+	selected := dropDownValue(u.w.bridgePlatform)
+	patterns := endpoints[selected]
+	if len(patterns) > 0 {
+		u.w.bridgeEndpoint.SetPlaceholder("允许: " + strings.Join(patterns, ", "))
+		if endpoint == "" && len(patterns) == 1 && !strings.ContainsAny(patterns[0], "*?[") {
+			u.w.bridgeEndpoint.SetText(patterns[0])
+		}
+	} else {
+		u.w.bridgeEndpoint.SetPlaceholder("endpoint 名称")
+	}
+	u.setStatus("[green]可发布平台：" + strings.Join(platforms, ", ") + "[-]")
+}
+
+func (u *UI) importInvite() {
+	raw := strings.TrimSpace(u.w.pairInvite.GetText())
+	if raw == "" {
+		u.setStatus("[yellow]先在“邀请码”里粘贴 ttypal://pair/...[-]")
+		return
+	}
+	profile, caFile, err := connections.Import(u.connectionsPath, raw, "", true)
+	if err != nil {
+		u.setStatus("[red]配对失败：" + err.Error())
+		return
+	}
+	u.w.pairInvite.SetText("")
+	u.reloadConnections()
+	u.applyPairSelection(profile)
+	u.setHelpFor(pagePair)
+	msg := "已导入连接档案 " + profile
+	if caFile != "" {
+		msg += "（CA 已保存）"
+	}
+	u.setStatus("[green]" + msg)
+	u.refreshCommandPreview()
+}
+
+func (u *UI) applyPairSelection(profile string) {
+	lower := strings.ToLower(profile)
+	switch {
+	case strings.Contains(lower, "client"), strings.Contains(lower, "attach"):
+		u.setAttachConnectionSelection(profile)
+	case strings.Contains(lower, "tester"), strings.Contains(lower, "bridge"), strings.Contains(lower, "device"):
+		u.setBridgeConnectionSelection(profile)
+	}
+}
+
+func (u *UI) connectionsSummary() string {
+	names := u.connections.Names()
+	if len(names) == 0 {
+		return "  [gray](暂无连接档案，请粘贴邀请码后导入)[-]\n"
+	}
+	var b strings.Builder
+	for _, name := range names {
+		relay := ""
+		if r, ok := u.connections.Relays[u.connections.Connections[name].Relay]; ok {
+			relay = r.URL
+		}
+		fmt.Fprintf(&b, "  %s  [gray]%s[-]\n", tview.Escape(name), tview.Escape(relay))
+	}
+	return b.String()
 }
 
 // Run starts the launcher. It returns the process exit code.
@@ -544,13 +816,18 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	st, loadErr := launcher.LoadSettings()
 	ports, _ := serial.List()
-	u := newUI(st, ports)
+	connPath, _ := connections.Path()
+	conns, connErr := connections.Load(connPath)
+	u := newUI(st, ports, conns, connPath)
 	if loadErr != nil {
 		u.setStatus("[red]" + loadErr.Error())
 	}
+	if connErr != nil {
+		u.setStatus("[red]读取连接档案失败：" + connErr.Error())
+	}
 	u.fillPorts()
-	u.syncEnabled()
 	u.refreshCommandPreview()
+	u.remoteReady = true
 
 	go u.tick()
 

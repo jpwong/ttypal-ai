@@ -1,13 +1,22 @@
 # ttypal bridge configuration example.
-# Copy next to ttypal.exe (or to %PROGRAMDATA%\ttypal\bridge.toml) and fill in
-# the relay URL, device token and device id.
+# Copy next to ttypal.exe (or to %PROGRAMDATA%\ttypal\bridge.toml).
+#
+# One bridge process owns exactly one serial endpoint. To publish several
+# ports from one host, run one bridge process per endpoint with different
+# endpoint ids.
+
+[platform]
+id = "lab-pc"
+
+[endpoint]
+id = "sv15"
 
 [relay]
 url = "tls://ttypal-relay.corp.example:7443"
 # Prefer the TTYPAL_BRIDGE_TOKEN environment variable over a plaintext file.
 token = "REPLACE_ME"
-device_id = "tester-01/sv15"
 ca_file = "C:\\ProgramData\\ttypal\\corp-ca.pem"
+# ca_pem = """-----BEGIN CERTIFICATE-----..."""
 # server_name = "ttypal-relay.corp.example"
 # insecure = false   # testing only
 

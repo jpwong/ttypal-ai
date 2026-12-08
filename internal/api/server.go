@@ -26,11 +26,12 @@ import (
 
 // BridgeStatus is reported to API clients.
 type BridgeStatus struct {
-	Enabled  bool   `json:"enabled"`
-	State    string `json:"state"`
-	DeviceID string `json:"device_id,omitempty"`
-	Relay    string `json:"relay,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Enabled    bool   `json:"enabled"`
+	State      string `json:"state"`
+	PlatformID string `json:"platform_id,omitempty"`
+	EndpointID string `json:"endpoint_id,omitempty"`
+	Relay      string `json:"relay,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // Backend is the session/control surface the API exposes.
@@ -43,7 +44,7 @@ type Backend interface {
 	Unsubscribe(*session.Subscriber)
 	BridgeStatus() BridgeStatus
 	SetBridge(enabled bool) error
-	ConfigureBridge(relay, device, token, caFile string, insecure bool) error
+	ConfigureBridge(relay, platform, endpoint, token, caFile string, insecure bool) error
 	ShareMode() string
 	SetShareMode(mode string) error
 }
@@ -52,7 +53,6 @@ type Backend interface {
 type Server struct {
 	backend Backend
 	name    string
-	profile string
 	port    string
 	network string
 	address string
@@ -79,12 +79,9 @@ type Server struct {
 const maxRequestLine = 1 << 20
 
 // New builds a server. The listener is only created by Start.
-func New(backend Backend, name, profile string, port string, baud int, logger *slog.Logger) *Server {
+func New(backend Backend, name, port string, baud int, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
-	}
-	if profile == "" {
-		profile = name
 	}
 	network := "unix"
 	address := SocketPath(name)
@@ -97,7 +94,6 @@ func New(backend Backend, name, profile string, port string, baud int, logger *s
 	return &Server{
 		backend:      backend,
 		name:         name,
-		profile:      profile,
 		port:         port,
 		network:      network,
 		address:      address,
@@ -156,7 +152,6 @@ func (s *Server) Start() error {
 	s.mu.Unlock()
 
 	info := SessionInfo{
-		Profile:  s.profile,
 		Port:     s.port,
 		Baudrate: s.baud,
 		Socket:   socket,
@@ -222,19 +217,20 @@ func (s *Server) accept() {
 }
 
 type request struct {
-	Cmd      string  `json:"cmd"`
-	Data     string  `json:"data"`
-	Prompt   string  `json:"prompt"`
-	Expect   string  `json:"expect"`
-	Timeout  float64 `json:"timeout"`
-	Action   string  `json:"action"`
-	Mode     string  `json:"mode"`
-	Relay    string  `json:"relay"`
-	DeviceID string  `json:"device_id"`
-	Token    string  `json:"token"`
-	CAFile   string  `json:"ca_file"`
-	Insecure bool    `json:"insecure"`
-	Auth     string  `json:"auth"`
+	Cmd        string  `json:"cmd"`
+	Data       string  `json:"data"`
+	Prompt     string  `json:"prompt"`
+	Expect     string  `json:"expect"`
+	Timeout    float64 `json:"timeout"`
+	Action     string  `json:"action"`
+	Mode       string  `json:"mode"`
+	Relay      string  `json:"relay"`
+	PlatformID string  `json:"platform_id"`
+	EndpointID string  `json:"endpoint_id"`
+	Token      string  `json:"token"`
+	CAFile     string  `json:"ca_file"`
+	Insecure   bool    `json:"insecure"`
+	Auth       string  `json:"auth"`
 }
 
 func (s *Server) handle(c net.Conn) {
@@ -432,8 +428,8 @@ func (s *Server) bridge(req request) map[string]any {
 	case "", "status":
 		return map[string]any{"status": "ok", "bridge": s.backend.BridgeStatus()}
 	case "on":
-		if req.Relay != "" || req.DeviceID != "" || req.Token != "" || req.CAFile != "" {
-			if err := s.backend.ConfigureBridge(req.Relay, req.DeviceID, req.Token, req.CAFile, req.Insecure); err != nil {
+		if req.Relay != "" || req.PlatformID != "" || req.EndpointID != "" || req.Token != "" || req.CAFile != "" {
+			if err := s.backend.ConfigureBridge(req.Relay, req.PlatformID, req.EndpointID, req.Token, req.CAFile, req.Insecure); err != nil {
 				return errorResp("bridge_error", err.Error())
 			}
 		}

@@ -85,10 +85,10 @@ func dialEndpoint(endpoint string, timeout time.Duration) (net.Conn, error) {
 	return net.DialTimeout("unix", endpoint, timeout)
 }
 
-// Lookup resolves a session endpoint by name or board profile. With neither,
-// exactly one live session file must exist.
-func Lookup(session, profile string) (string, error) {
-	info, err := LookupInfo(session, profile)
+// Lookup resolves a session endpoint by name. With no name, exactly one live
+// session file must exist.
+func Lookup(session string) (string, error) {
+	info, err := LookupInfo(session)
 	if err != nil {
 		return "", err
 	}
@@ -97,15 +97,14 @@ func Lookup(session, profile string) (string, error) {
 
 // LookupInfo is Lookup but returns the whole session record, including the
 // token needed by the loopback TCP endpoint.
-func LookupInfo(session, profile string) (SessionInfo, error) {
-	_, info, err := Locate(session, profile)
+func LookupInfo(session string) (SessionInfo, error) {
+	_, info, err := Locate(session)
 	return info, err
 }
 
-// Locate resolves a session by name or board profile and returns both the
-// resolved name and its record. With neither argument, exactly one live session
-// file must exist.
-func Locate(session, profile string) (string, SessionInfo, error) {
+// Locate resolves a session by name and returns both the resolved name and its
+// record. With no name, exactly one live session file must exist.
+func Locate(session string) (string, SessionInfo, error) {
 	if session != "" {
 		info, ok := LoadSession(session)
 		if !ok {
@@ -133,17 +132,11 @@ func Locate(session, profile string) (string, SessionInfo, error) {
 		if !ok {
 			continue
 		}
-		if profile != "" && info.Profile != profile {
-			continue
-		}
 		matches = append(matches, match{name: name, info: info})
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].name < matches[j].name })
 	switch len(matches) {
 	case 0:
-		if profile != "" {
-			return "", SessionInfo{}, fmt.Errorf("no session for profile %q", profile)
-		}
 		return "", SessionInfo{}, fmt.Errorf("no active ttypal session")
 	case 1:
 		return matches[0].name, matches[0].info, nil
