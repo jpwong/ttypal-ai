@@ -297,11 +297,20 @@ bridge/relay 配置。
 
 ## desktop（独立 module）
 
-桌面壳原型：Wails v3 列表窗口 + 远程 URL 控制台窗口。在 `desktop/` 下用 purego 标签运行：
+桌面壳原型：Wails v3 列表窗口 + 远程 URL 控制台窗口。在 `desktop/` 下运行：
 
 ```bash
+# Linux/macOS：purego 标签，无需显示
 CGO_ENABLED=0 go test -tags purego,gtk3 ./...
 ```
+
+```powershell
+# Windows：默认 WebView2 后端
+go test ./...
+```
+
+Windows 上使用 POSIX shell stub 的假内核用例会跳过；启动行解析、内核探测和
+loopback 判定照常运行。
 
 | 用例 | 说明 |
 |---|---|
@@ -315,4 +324,4 @@ CGO_ENABLED=0 go test -tags purego,gtk3 ./...
 | `TestIsLoopbackHost` | localhost/127.0.0.1/::1 判定 |
 | `TestManagerTracksOwnedSessions` | 只列出 live；启动后标记 owned；停止后从 owned 移除；`ownedLive` 取交集 |
 | `TestManagerWithoutCore` | 找不到内核时 status/list/start 都返回可读错误，窗口不崩 |
-| `TestLiveSession`（`integration` tag） | 真串口：真实 start/list/web-url/stop（需 `TTYPAL_TEST_PORT`） |
+| `TestLiveSession`（`integration` tag） | 真串口：真实 start/list/web-url/stop（Linux 用 `TTYPAL_TEST_PORT=/dev/ttyUSB3`，Windows 用 `COM5`） |

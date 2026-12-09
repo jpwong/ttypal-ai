@@ -50,9 +50,8 @@ make build && sudo make install
 Debian and RPM packages install `ttypal` to `/usr/bin`, example configs to
 `/etc/ttypal/` and an (installed but disabled) `ttypal-relay.service`.
 
-Platform notes: [Linux](docs/linux.md), [macOS](docs/macos.md),
-[Windows via WSL](docs/windows-wsl.md). Windows binaries are not Authenticode
-signed yet, so SmartScreen may warn.
+Platform notes: [Linux](docs/linux.md), [macOS](docs/macos.md). Windows binaries
+run natively; they are not Authenticode signed yet, so SmartScreen may warn.
 
 ## Quick start
 
@@ -173,17 +172,31 @@ window. It imports nothing from the core; it executes the `ttypal` binary that
 sits next to it (or `TTYPAL_BIN`) and checks `version --json` capabilities at
 startup.
 
+Linux:
+
 ```bash
 make -C desktop dev     # local: purego + GTK3, no dev headers
 make -C desktop build   # release: GTK4 + WebKitGTK 6.0
 ./desktop/build/bin/ttypal-desktop
 ```
 
-The prototype is Linux-first. Closing the list window quits the shell; sessions
-it started are kept or stopped through an explicit dialog. Packaging, signing,
-self-update and tray residency are not implemented yet. Every release channel
-must offer an **install for AI / command line** option that puts `ttypal` on
-PATH and refreshes the skill. Details: [desktop/README.md](desktop/README.md).
+Windows (PowerShell, WebView2 runtime, no cgo/GTK):
+
+```powershell
+cd desktop
+mkdir build\bin -Force | Out-Null
+go build -o build\bin\ttypal-desktop.exe .
+cd ..
+go build -o desktop\build\bin\ttypal.exe .\cmd\ttypal
+.\desktop\build\bin\ttypal-desktop.exe
+```
+
+The prototype is verified on Linux (GTK4) and Windows (WebView2). Closing the
+list window quits the shell; sessions it started are kept or stopped through an
+explicit dialog. Packaging, signing, self-update and tray residency are not
+implemented yet. Every release channel must offer an **install for AI / command
+line** option that puts `ttypal` on PATH and refreshes the skill. Details:
+[desktop/README.md](desktop/README.md).
 
 ## Remote serial
 

@@ -60,7 +60,8 @@
 - 容器/CI 里跑 WebKit 需要 `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` 和 `--shm-size=1g`，属于容器限制，不影响真实桌面。
 - 容器没有系统 dbus，托盘/通知不可用；真实桌面有 dbus，M4 需在桌面环境验证。
 
-未覆盖：Windows/WebView2、macOS、安装器、自更新、托盘与通知。
+当时未覆盖：Windows/WebView2、macOS、安装器、自更新、托盘与通知。Windows 本地
+构建与冒烟验证后来在 M4 原型结果中补做；安装器、签名和无 WebView2 的退路仍未覆盖。
 
 对后续的影响：
 
@@ -333,6 +334,7 @@ ttypal-desktop --uninstall-cli
 
 - `make -C desktop test`（purego 标签）通过；`TestLiveSession` 在 RK3588 `/dev/ttyUSB3` @ 1500000 上完成真实 start / list / web-url / stop。
 - 原生窗口在 Hyprland（GTK3 purego）下验证：列表显示真实会话、轮询 rx、远程 URL 控制台窗口收到板子输出、关闭列表后进程退出。
+- **Windows 11 本地验证（2026-12-09）**：Go 1.27.4，默认 WebView2 后端，`go build` 无需 tags/cgo/GTK；`go test ./...` 通过（POSIX 假内核用例按设计跳过），`TestLiveSession` 在 COM5 @ 115200 上完成真实 start / list / web-url / stop；GUI 实测 start → 控制台窗口（LIVE、READ-ONLY）→ stop → 关闭列表退出，无残留会话。安装器、签名和无 WebView2 时的退路仍未验证。
 - 前端在 Chromium 中用 stub runtime 验证排版、表单和 2 秒刷新；Wails 原生窗口里 `Status`/`List` 绑定正常。
 - GTK4 purego 可编译；**cgo GTK4 发布构建已在 Ubuntu 24.04 容器验证通过**（GTK 4.14.5、WebKitGTK 2.52.6、Go 1.27.5、Wails v3.1.0，产物 17 MB）。本机仍缺 `webkitgtk-6.0` 开发包，日常用 purego 构建即可。
 - 未做：AppImage/deb/NSIS、自更新、托盘常驻、日志查看、配对导入。

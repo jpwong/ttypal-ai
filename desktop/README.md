@@ -3,7 +3,8 @@
 The desktop shell lists the running ttypal sessions, starts and stops them, and
 opens each session's browser console in a native window. It talks to the core
 only through the documented CLI/JSON interfaces, so the core stays pure Go and
-the GTK/WebKit dependency lives here.
+the native webview dependency (GTK/WebKit on Linux, WebView2 on Windows) lives
+here.
 
 This is the M4 prototype. Packaging, signing, self-update and tray residency are
 deliberately out of scope; closing the list window quits the shell.
@@ -26,20 +27,46 @@ Local build (`make dev`) uses Wails' purego backend with GTK3 + WebKit2GTK 4.1
 and needs no cgo or development headers, only the runtime libraries. It is for
 development on older hosts; releases use GTK4.
 
+Windows build:
+
+- Windows 10/11 with the WebView2 Evergreen runtime (included in Windows 11;
+  otherwise install the runtime once)
+- no cgo, GTK or extra build tags: the default Wails Windows backend is pure Go
+  and drives WebView2 directly
+
 ## Build and run
 
-```bash
-# Bundled layout: build/bin/ttypal + build/bin/ttypal-desktop
-make build        # release: cgo, GTK4/WebKitGTK 6.0
-make dev          # local: purego, GTK3/WebKit2GTK 4.1
+From the repository root.
 
-./build/bin/ttypal-desktop
+Linux, bundled layout
+(`desktop/build/bin/ttypal` + `desktop/build/bin/ttypal-desktop`):
+
+```bash
+make -C desktop build   # release: cgo, GTK4/WebKitGTK 6.0
+make -C desktop dev     # local: purego, GTK3/WebKit2GTK 4.1
+
+./desktop/build/bin/ttypal-desktop
 ```
+
+Windows (PowerShell; the shell looks for `ttypal.exe` next to itself):
+
+```powershell
+cd desktop
+mkdir build\bin -Force | Out-Null
+go build -o build\bin\ttypal-desktop.exe .
+cd ..
+go build -trimpath -o desktop\build\bin\ttypal.exe .\cmd\ttypal
+
+.\desktop\build\bin\ttypal-desktop.exe
+```
+
+The `desktop/Makefile` targets assume a POSIX shell and GTK; use the commands
+above on Windows.
 
 The shell finds its core in this order:
 
 1. `TTYPAL_BIN`
-2. `ttypal` next to the shell binary (bundled release)
+2. `ttypal` (`ttypal.exe` on Windows) next to the shell binary (bundled release)
 3. `ttypal` in `PATH`
 
 The first candidate that answers `version --json` with `ls-json`, `web` and
@@ -48,25 +75,52 @@ probing error in the banner instead of a crash.
 
 ```bash
 # Use a checkout build while developing the shell
-TTYPAL_BIN=/path/to/ttypal ./build/bin/ttypal-desktop
+TTYPAL_BIN=/path/to/ttypal ./desktop/build/bin/ttypal-desktop
 
 # Open a console directly (the list window is still shown)
-./build/bin/ttypal-desktop --open board
+./desktop/build/bin/ttypal-desktop --open board
 ```
 
 ## Tests
 
+From the repository root.
+
+Linux:
+
 ```bash
-make test   # purego tags, no display needed
+make -C desktop test   # purego tags, no display needed
 ```
 
-The opt-in hardware check starts a real session, lists it, asks for its console
-URL and stops it:
+Windows:
+
+```powershell
+cd desktop
+go test ./...
+```
+
+The fake-core unit tests write POSIX shell stubs and skip on Windows; start-line
+parsing, core probing and loopback checks still run.
+
+The opt-in hardware check (run from `desktop/`) starts a real session, lists it,
+asks for its console URL and stops it:
 
 ```bash
+# Linux / macOS
 TTYPAL_BIN=/path/to/ttypal TTYPAL_TEST_PORT=/dev/ttyUSB3 TTYPAL_TEST_BAUD=1500000 \
   CGO_ENABLED=0 go test -tags purego,gtk3,integration -run TestLiveSession -v .
 ```
+
+```powershell
+# Windows
+$env:TTYPAL_BIN = "$PWD\build\bin\ttypal.exe"
+$env:TTYPAL_TEST_PORT = "COM5"
+$env:TTYPAL_TEST_BAUD = "115200"
+go test -tags integration -run TestLiveSession -v .
+```
+
+The Windows shell is verified on Windows 11 (amd64, Go 1.27.4, WebView2):
+`go test ./...`, `TestLiveSession` on COM5 @ 115200, and the GUI start → console
+window → stop → quit flow all pass.
 
 ## Behaviour
 

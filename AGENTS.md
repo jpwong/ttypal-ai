@@ -65,8 +65,9 @@ Conventional Commits: `type(scope): subject`
 
 `desktop/` is a separate Go 1.26 module pinned to Wails v3.1.0. The root
 `go test ./...` does not include it; run `make -C desktop test` (purego) or the
-cgo GTK4 build with `make -C desktop build`. See
-[desktop/README.md](desktop/README.md).
+cgo GTK4 build with `make -C desktop build`. On Windows use plain
+`go test ./...` and `go build` in `desktop/` (WebView2 backend, no tags or cgo).
+See [desktop/README.md](desktop/README.md).
 
 ### Documentation maintenance
 
@@ -86,7 +87,7 @@ implementation only.
 - [docs/architecture.md](docs/architecture.md) — package layout and design decisions
 - [docs/manual.md](docs/manual.md) — user manual (install, sessions, raw console, API, remote)
 - [docs/remote-serial-design.md](docs/remote-serial-design.md) — relay/bridge/attach design
-- [docs/linux.md](docs/linux.md), [docs/macos.md](docs/macos.md), [docs/windows-wsl.md](docs/windows-wsl.md) — platform setup
+- [docs/linux.md](docs/linux.md), [docs/macos.md](docs/macos.md) — platform setup
 - [docs/test-cases.md](docs/test-cases.md) — automated test inventory
 - [docs/manual-test-cases.md](docs/manual-test-cases.md) — hardware regression cases
 - [.agents/skills/ttypal/SKILL.md](.agents/skills/ttypal/SKILL.md) — AI skill definition

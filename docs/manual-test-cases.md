@@ -216,13 +216,27 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 
 ## 桌面壳（desktop/）
 
-先构建捆绑目录：
+先构建捆绑目录。
+
+Linux/macOS：
 
 ```bash
 make -C desktop dev    # 或 make -C desktop build（需要 GTK4/WebKitGTK 6.0 开发包）
 ```
 
-`build/bin/` 中同时存在 `ttypal` 和 `ttypal-desktop`。
+Windows（PowerShell，WebView2 运行时，无需 cgo/GTK）：
+
+```powershell
+cd desktop
+mkdir build\bin -Force | Out-Null
+go build -o build\bin\ttypal-desktop.exe .
+cd ..
+go build -o desktop\build\bin\ttypal.exe .\cmd\ttypal
+.\desktop\build\bin\ttypal-desktop.exe
+```
+
+`build/bin/` 中同时存在内核和桌面壳（Windows 下为 `ttypal.exe` 与
+`ttypal-desktop.exe`）。
 
 | # | 测试点 | 操作 | 预期 |
 |---|---|---|---|
@@ -240,3 +254,8 @@ make -C desktop dev    # 或 make -C desktop build（需要 GTK4/WebKitGTK 6.0 �
 | D12 | AppImage 升级后 CLI | 移动/升级 AppImage 后再执行 `ttypal ls` | `~/.local/bin/ttypal` 仍可用且版本与新壳一致，skill 已刷新 |
 | D13 | 不安装 AI 选项 | 安装时只选 GUI | PATH 不变、不写 skill；桌面功能正常 |
 | D14 | 重复安装/卸载 | 重复执行 AI 安装，再卸载 | 幂等，无重复 PATH 项；卸载后无残留文件和 PATH 项 |
+| D15 | Windows 本地构建 | 按上面的 PowerShell 命令构建并启动 | 列表窗口正常打开；start → 控制台 → stop → 关闭列表退出全流程通过，无残留会话 |
+
+2026-12-09 已在 Windows 11（amd64、Go 1.27.4、WebView2）验证 D15，并顺带跑通
+D03/D05 的 Windows 变体：COM5 @ 115200，`go test ./...` 与 `TestLiveSession`
+通过；GUI 启动只读会话、打开控制台窗口（LIVE、READ-ONLY）、停止并关闭列表退出。

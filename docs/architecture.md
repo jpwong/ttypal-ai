@@ -249,7 +249,9 @@ Session ownership is tracked in `Manager` (which sessions this window started),
 and the quit dialog only stops those. Closing the list window quits the shell;
 closing a console window only drops that view. `make -C desktop dev` builds with
 the purego GTK3 backend for hosts without WebKitGTK 6.0 development headers;
-`make -C desktop build` is the cgo GTK4 release build.
+`make -C desktop build` is the cgo GTK4 release build. On Windows the same module
+builds with plain `go build` and the default WebView2 backend: no tags, cgo or
+GTK, and the bundled core next to the shell is `ttypal.exe`.
 
 ## Headless sessions
 
