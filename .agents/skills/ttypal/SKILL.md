@@ -281,10 +281,24 @@ ttypal bridge lab-pc --endpoint sv15
 ttypal attach lab-pc/sv15 --mode rw -S board
 ```
 
-Permissions live in the relay's `tokens.toml`: a credential may publish
-(`bridge`), consume (`attach`), or both. Invites carry no permissions and no
-endpoint list. Endpoint names are chosen by the bridge and need not be
-pre-registered on the relay.
+Permissions live in the relay's credential sources: `auth.tokens_file`
+(`tokens.toml`) and/or `auth.credentials_dir` (one file per credential). A
+credential may publish (`bridge`), consume (`attach`), or both. Invites carry no
+permissions and no endpoint list. Endpoint names are chosen by the bridge and
+need not be pre-registered on the relay.
+
+Add or revoke a credential without dropping live sessions:
+
+```bash
+ttypal relay credential add --config /etc/ttypal/relay.toml \
+  --name alice --consume 'lab-pc/*@ro'
+ttypal relay credential revoke --config /etc/ttypal/relay.toml --name alice
+ttypal relay reload --config /etc/ttypal/relay.toml   # or: systemctl reload
+```
+
+A reload applies to new handshakes only; an established bridge/attach keeps
+running. A malformed file keeps the previous table and the relay stays up. Run
+these commands as the relay user so it can read the files.
 
 Attach errors are explicit: `auth`, `not_allowed` (no consume scope), `offline`
 (no bridge for that endpoint), `busy` (someone else is attached), `read_only`

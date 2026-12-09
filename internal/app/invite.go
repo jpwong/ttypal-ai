@@ -14,18 +14,20 @@ import (
 )
 
 // RunRelayInvite implements `ttypal relay invite`: read the relay credential
-// table and print one ttypal://pair/... URL. It does not modify tokens.toml.
+// sources and print one ttypal://pair/... URL. It never modifies a credential
+// file; use `ttypal relay credential add` to mint a new one.
 func RunRelayInvite(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ttypal relay invite", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		configPath = fs.String("config", "", "path to relay.toml")
-		credential = fs.String("credential", "", "credential name in tokens.toml")
-		url        = fs.String("url", "", "public relay URL (tls://host:port)")
-		tokensFile = fs.String("tokens", "", "override tokens.toml path")
-		certFile   = fs.String("cert", "", "override TLS certificate path")
-		caFile     = fs.String("ca", "", "CA bundle to embed (default: server.ca_file or TLS certificate)")
-		outPath    = fs.String("out", "", "write the invite to this file instead of stdout")
+		configPath     = fs.String("config", "", "path to relay.toml")
+		credential     = fs.String("credential", "", "credential name in tokens.toml or credentials.d")
+		url            = fs.String("url", "", "public relay URL (tls://host:port)")
+		tokensFile     = fs.String("tokens", "", "override tokens.toml path")
+		credentialsDir = fs.String("credentials-dir", "", "override credentials directory")
+		certFile       = fs.String("cert", "", "override TLS certificate path")
+		caFile         = fs.String("ca", "", "CA bundle to embed (default: server.ca_file or TLS certificate)")
+		outPath        = fs.String("out", "", "write the invite to this file instead of stdout")
 	)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -46,13 +48,19 @@ func RunRelayInvite(args []string, stdout, stderr io.Writer) int {
 	if *tokensFile != "" {
 		cfg.Auth.TokensFile = *tokensFile
 	}
+	if *credentialsDir != "" {
+		cfg.Auth.CredentialsDir = *credentialsDir
+	}
 	if *certFile != "" {
 		cfg.Listen.TLSCert = *certFile
 	}
-	tokens, err := relay.LoadTokens(cfg.Auth.TokensFile)
+	tokens, warnings, err := relay.LoadAuth(cfg.Auth)
 	if err != nil {
 		fmt.Fprintf(stderr, "ttypal relay invite: %v\n", err)
 		return 1
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(stderr, "ttypal relay invite: warning: %s\n", w)
 	}
 	cred, ok := tokens.CredentialFor(*credential)
 	if !ok {

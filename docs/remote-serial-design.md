@@ -127,6 +127,72 @@ mode = "rw"
 - Invites and `connections.toml` carry no permissions. The relay re-checks every
   handshake.
 
+## Credential sources and reload
+
+Credentials come from two optional sources, merged at load time:
+
+| Source | Shape | Use |
+|---|---|---|
+| `auth.tokens_file` | one table with many `[credentials.<name>]` | bootstrap / lab credentials |
+| `auth.credentials_dir` | one TOML file per credential, same schema | issued credentials |
+
+At least one source is required. Names and tokens must be unique across both;
+a duplicate fails the whole load rather than silently picking one. The directory
+ignores dotfiles and `*.tmp`, rejects symlinks and non-regular files, caps each
+file at 1 MiB and the merged table at 4096 credentials. A file readable by
+group/other produces a warning but is still loaded, matching `tokens.toml`.
+
+The relay loads the merged table once at startup and keeps it in an immutable
+snapshot behind an atomic pointer. `SIGHUP` re-reads both sources, validates
+them, and swaps the snapshot; a malformed file leaves the previous table in
+place and the process keeps serving. `SIGTERM`/`SIGINT` still stop the relay.
+
+```bash
+systemctl reload ttypal-relay
+# or, without systemd:
+ttypal relay reload --config /etc/ttypal/relay.toml
+```
+
+Reload never re-authenticates an established connection:
+
+| Change | New handshakes | Existing bridge/attach |
+|---|---|---|
+| add | accepted immediately | unaffected |
+| narrow a scope | new ACL | keeps the old permission until disconnect |
+| revoke | rejected | keeps running until disconnect |
+| token rotation | old token rejected | keeps running until disconnect |
+
+Deleting a connection forced by a revoke is not implemented yet; an operator
+who needs it restarts the relay or uses the credential's scope to stop new
+handshakes.
+
+`ttypal relay credential` edits the directory and signals the relay:
+
+```bash
+# token is generated and printed once; existing sessions are unaffected
+ttypal relay credential add --config /etc/ttypal/relay.toml \
+  --name alice --consume 'lab-pc/*@ro'
+
+ttypal relay credential list --config /etc/ttypal/relay.toml --json
+ttypal relay credential revoke --config /etc/ttypal/relay.toml --name alice
+```
+
+`--publish` and `--consume` take `platform/endpoint[,endpoint]`; a consume
+scope accepts a trailing `@rw` or `@ro` and defaults to read-only. `--no-reload`
+writes the file without signalling, for batching. `relay invite` reads the same
+merged sources, so a credential added to the directory can mint a pairing URL
+immediately.
+
+The relay writes `[server].pid_file` (for example `/run/ttypal/relay.pid`) so
+the commands can SIGHUP it without systemd. Run credential commands as the
+relay user (`ttypal`), otherwise the files are owned by the caller and the
+relay cannot read them.
+
+For an invite-code service, the provisioning side writes one file per approved
+credential and then reloads (or calls `ttypal relay credential add` on the relay
+host). The relay does not call out to a control plane and exposes no
+credential-management network port.
+
 ## Write lease
 
 Only one client may write at a time. `rw` acquires a write lease with an
@@ -168,8 +234,8 @@ port while disconnected, so history survives an outage.
 
 ## Pairing
 
-`ttypal relay invite` reads `relay.toml`, `tokens.toml` and the TLS certificate
-and prints one URL:
+`ttypal relay invite` reads `relay.toml`, the merged credential sources and the
+TLS certificate and prints one URL:
 
 ```json
 {
@@ -223,6 +289,8 @@ ca_file = "/etc/ttypal/ca.pem"
 
 [auth]
 tokens_file = "/etc/ttypal/tokens.toml"
+# optional; one file per credential, same schema
+credentials_dir = "/var/lib/ttypal/credentials.d"
 ```
 
 ```toml
@@ -252,7 +320,7 @@ connecting, and exits non-zero when the configuration is unusable.
 - `internal/ringbuf` — wraparound, lost-byte accounting, snapshot ranges
 - `internal/link` — fake-relay TLS handshake, heartbeat, reconnect
 - `internal/relay` — credential scopes, duplicate/busy per endpoint, replay,
-  queue drop and GAP, LIST grouping
+  queue drop and GAP, LIST grouping, source merging and SIGHUP reload
 - `internal/bridge` — replay/live stream, TX, STATUS
 - `internal/remote` — attach, reconnect resume, read-only downgrade
 - `internal/connections` — profiles, token precedence, invite round-trip
@@ -265,6 +333,9 @@ Hardware verification (actual serial ports and a relay) is tracked in
 - One client per endpoint; no fan-out.
 - No endpoint multiplexing: one bridge process and one relay connection per
   endpoint.
+- Revoking a credential stops new handshakes but does not close an established
+  connection; restart the relay (or tighten the scope ahead of time) to force
+  it.
 - Sustained 1.5 Mbaud transfers on FTDI VCP hosts can lose bytes. The ring and
   `GAP` markers make the loss visible; use an adapter with a larger FIFO or a
   different transport for lossless sustained capture.

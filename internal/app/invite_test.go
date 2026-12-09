@@ -54,3 +54,52 @@ tokens_file = "`+filepath.ToSlash(tokens)+`"
 		t.Fatalf("invite = %+v", inv)
 	}
 }
+
+func TestRunRelayInviteFromCredentialsDir(t *testing.T) {
+	dir := t.TempDir()
+	cert := filepath.Join(dir, "relay.crt")
+	if err := os.WriteFile(cert, []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	credDir := filepath.Join(dir, "credentials.d")
+	if err := os.MkdirAll(credDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credDir, "alice.toml"), []byte(`
+[credentials.alice]
+token = "alice-secret"
+[[credentials.alice.consume]]
+platform = "lab-pc"
+endpoints = ["*"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "relay.toml")
+	if err := os.WriteFile(cfg, []byte(`
+[listen]
+host = "0.0.0.0"
+port = 7443
+tls_cert = "`+cert+`"
+tls_key = "`+filepath.Join(dir, "relay.key")+`"
+
+[server]
+public_url = "tls://relay.example:7443"
+
+[auth]
+credentials_dir = "`+credDir+`"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := RunRelayInvite([]string{"--config", cfg, "--credential", "alice"}, &out, &errOut); code != 0 {
+		t.Fatalf("invite exit = %d, stderr=%s", code, errOut.String())
+	}
+	inv, err := connections.DecodeInvite(out.String())
+	if err != nil {
+		t.Fatalf("decode invite: %v", err)
+	}
+	if inv.Name != "alice" || inv.Token != "alice-secret" {
+		t.Fatalf("invite = %+v", inv)
+	}
+}

@@ -9,6 +9,8 @@ Type=simple
 User=ttypal
 Group=ttypal
 ExecStart=/usr/bin/ttypal relay --config /etc/ttypal/relay.toml
+# Re-read tokens.toml and credentials.d without dropping bridge/attach sessions.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=2
 NoNewPrivileges=true
@@ -16,6 +18,10 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/log/ttypal
+# /var/lib/ttypal/credentials.d (credential files) and /run/ttypal/relay.pid
+StateDirectory=ttypal
+StateDirectoryMode=0700
+RuntimeDirectory=ttypal
 
 [Install]
 WantedBy=multi-user.target

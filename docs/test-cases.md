@@ -161,6 +161,15 @@ relay 的鉴权、ACL、租约、转发和限流。
 | `TestMultipleEndpointsAreIsolated` | 同平台多 endpoint 互不干扰 |
 | `TestFreeEndpointName` | endpoint 名称由 bridge 自由选择 |
 | `TestLoadTokensRejectsBadFiles` | credentials 文件格式校验 |
+| `TestLoadAuthMergesFileAndDir` | tokens.toml 与 credentials.d 合并 |
+| `TestLoadAuthRequiresASource` / `TestLoadAuthAllowsEmptySources` | 来源必填、允许空表（全部吊销） |
+| `TestLoadAuthRejectsDuplicateName` / `TestLoadAuthRejectsDuplicateToken` | 跨文件重名/重 token 拒绝 |
+| `TestLoadCredentialsDirIgnoresTempAndDotfiles` | 忽略临时文件和点文件 |
+| `TestLoadCredentialsDirRejectsSymlink` | 拒绝符号链接 |
+| `TestLoadCredentialsDirWarnsOnMode` | 非 0600 给出警告 |
+| `TestServerReloadAddAndRevoke` | SIGHUP 重载后新握手生效、旧连接不断 |
+| `TestServerReloadKeepsPreviousOnError` | 非法文件保留旧快照 |
+| `TestServerReloadConcurrentAuth` | 并发鉴权与重载无竞态 |
 
 ## internal/remote
 
@@ -221,6 +230,14 @@ bridge/relay 配置。
 | `TestWebURLWithoutConsoleExplainsTheFlag` | 会话没有 `--web` 时退出 1 并提示加 `--web` |
 | `TestListJSONExposesWebWithoutToken` | `ls --json` 带 `web`，且绝不输出 token |
 | `TestVersionJSONListsCapabilities` | `version --json` 的字段和 capabilities 列表 |
+| `TestRunRelayInviteFromCredentialsDir` | `relay invite` 能读到 credentials_dir 里的凭证 |
+| `TestRelayCredentialAddListRevoke` | 新增/列出/吊销凭证，文件 0600，列表不输出 token |
+| `TestRelayCredentialAddValidation` | 缺 scope、publish 带 mode、非法名称 |
+| `TestRelayCredentialAddForceAndStdin` | 重名拒绝、`--force` 轮换、`--token-stdin` 不回显 |
+| `TestRelayCredentialReloadSignalsPID` | 写入后按 pid 文件发 SIGHUP |
+| `TestRelayCredentialRevokeRefusesSharedFile` | 拒绝删除含多凭证的文件 |
+| `TestRunRelayReload` | `relay reload` 读取 pid 并发送信号 |
+| `TestParseScopes` | `platform/endpoint[@ro|@rw]` 解析 |
 
 ## internal/web
 

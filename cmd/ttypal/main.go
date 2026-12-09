@@ -80,6 +80,8 @@ Usage:
   ttypal bridge [flags]   expose a local serial port through a relay
   ttypal pair [flags]     import a ttypal://pair/... invite
   ttypal relay [flags]    run the relay (Linux only); "relay invite" mints a pairing URL
+  ttypal relay credential add|list|revoke   manage credentials without a restart
+  ttypal relay reload     re-read credentials (SIGHUP) without dropping sessions
   ttypal launch [flags]   open the local launcher UI
   ttypal send [flags] CMD send a command to a running session
   ttypal tail [flags]     follow a running session's log

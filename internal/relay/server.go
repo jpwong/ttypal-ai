@@ -25,9 +25,12 @@ const (
 
 // Server is the relay state machine.
 type Server struct {
-	cfg    Config
-	tokens Tokens
-	log    *slog.Logger
+	cfg Config
+	// creds is an immutable credential snapshot. SIGHUP reloads replace it
+	// atomically, so an in-flight handshake always sees one consistent table.
+	creds atomic.Pointer[Tokens]
+	gen   atomic.Uint64
+	log   *slog.Logger
 
 	mu      sync.Mutex
 	devices map[endpointKey]*deviceState
@@ -68,12 +71,72 @@ func New(cfg Config, tokens Tokens, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{
+	s := &Server{
 		cfg:     cfg,
-		tokens:  tokens,
 		log:     logger,
 		devices: make(map[endpointKey]*deviceState),
 	}
+	s.creds.Store(&tokens)
+	return s
+}
+
+// auth resolves a token against the current immutable snapshot.
+func (s *Server) auth(token string) (string, Credential, bool) {
+	if t := s.creds.Load(); t != nil {
+		return t.Auth(token)
+	}
+	return "", Credential{}, false
+}
+
+// Reload re-reads every credential source and atomically replaces the table.
+// Invalid input leaves the previous snapshot in place; the caller decides
+// whether a failed reload is fatal (it is at startup, it is not on SIGHUP).
+func (s *Server) Reload() error {
+	next, warnings, err := LoadAuth(s.cfg.Auth)
+	if err != nil {
+		s.audit("credentials_reload_failed", "err", err.Error())
+		return err
+	}
+	for _, w := range warnings {
+		s.log.Warn("credentials warning", "detail", w)
+	}
+	old := s.creds.Swap(&next)
+	gen := s.gen.Add(1)
+	added, removed := diffCredentials(old, &next)
+	s.log.Info("credentials reloaded",
+		"generation", gen, "count", len(next.Credentials), "added", added, "removed", removed)
+	s.audit("credentials_reloaded", "generation", gen, "count", len(next.Credentials))
+	return nil
+}
+
+// Generation is the number of successful reloads since process start.
+func (s *Server) Generation() uint64 { return s.gen.Load() }
+
+// CredentialCount is the size of the current snapshot.
+func (s *Server) CredentialCount() int {
+	if t := s.creds.Load(); t != nil {
+		return len(t.Credentials)
+	}
+	return 0
+}
+
+func diffCredentials(old, next *Tokens) (added, removed []string) {
+	if old == nil {
+		old = &Tokens{}
+	}
+	for name := range next.Credentials {
+		if _, ok := old.Credentials[name]; !ok {
+			added = append(added, name)
+		}
+	}
+	for name := range old.Credentials {
+		if _, ok := next.Credentials[name]; !ok {
+			removed = append(removed, name)
+		}
+	}
+	sort.Strings(added)
+	sort.Strings(removed)
+	return added, removed
 }
 
 // audit records a metadata-only audit event (design section 7.7). Serial
@@ -197,7 +260,7 @@ func (s *Server) handleBridge(ctx context.Context, nc net.Conn, w *writer, f pro
 		s.audit("hello_err", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "bad_endpoint")
 		return
 	}
-	credential, cred, ok := s.tokens.Auth(hello.Token)
+	credential, cred, ok := s.auth(hello.Token)
 	if !ok {
 		s.log.Warn("bridge auth failed", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote)
 		_ = sendJSON(w, protocol.HelloErr, map[string]any{"code": "auth", "message": "invalid token"})
@@ -377,7 +440,7 @@ func (s *Server) handleClient(ctx context.Context, nc net.Conn, w *writer, f pro
 		s.audit("attach_err", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote, "code", "bad_endpoint")
 		return
 	}
-	credential, cred, ok := s.tokens.Auth(msg.Token)
+	credential, cred, ok := s.auth(msg.Token)
 	if !ok {
 		s.log.Warn("client auth failed", "platform", key.Platform, "endpoint", key.Endpoint, "remote", remote)
 		_ = sendJSON(w, protocol.AttachErr, map[string]any{"code": "auth", "message": "invalid token"})
@@ -557,7 +620,7 @@ func (s *Server) handleList(w *writer, f protocol.Frame, remote string) {
 		_ = sendError(w, "version", "unsupported protocol")
 		return
 	}
-	credential, cred, ok := s.tokens.Auth(req.Token)
+	credential, cred, ok := s.auth(req.Token)
 	if !ok {
 		_ = sendError(w, "auth", "invalid token")
 		s.audit("list_err", "remote", remote, "code", "auth")

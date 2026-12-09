@@ -6,6 +6,16 @@
 #
 # endpoints supports exact names ("sv15"), path patterns ("sv*") and "*".
 # A consume scope without mode is read-only.
+#
+# New credentials can also live in auth.credentials_dir, one file per
+# credential and the same [credentials.<name>] schema:
+#
+#   ttypal relay credential add --config /etc/ttypal/relay.toml \
+#     --name alice --consume 'lab-pc/*@ro'
+#   ttypal relay credential revoke --config /etc/ttypal/relay.toml --name alice
+#
+# Both commands SIGHUP the running relay (see [server].pid_file); existing
+# sessions are not dropped.
 
 [credentials.lab-pc]
 token = "REPLACE_PLATFORM_TOKEN"

@@ -182,7 +182,7 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 
 ## 远程串口
 
-前提：relay 证书可用，`tokens.toml` 里有 publish/consume 凭证，或已用 `ttypal pair` 导入邀请码。
+前提：relay 证书可用，`tokens.toml` 或 `credentials.d` 里有 publish/consume 凭证，或已用 `ttypal pair` 导入邀请码。
 
 | # | 测试点 | 操作 | 预期 |
 |---|---|---|---|
@@ -203,6 +203,11 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 | R15 | 权限拒绝 | 用只有 consume 的凭证执行 bridge | relay 返回 `not_allowed` |
 | R16 | 邀请码 | `relay invite` 后 `pair`，再 `bridge`/`attach` | 不需要再输入 relay/token/CA |
 | R17 | 同机双角色 | 同一台机器同时跑 bridge 和 attach | 两个进程互不冲突 |
+| R18 | 热发凭证 | 在线 bridge+attach 时执行 `relay credential add --name alice --consume 'lab-pc/*'` | 原会话不中断，新 attach 立即可用，`systemctl status` 的 NRestarts 不变 |
+| R19 | 热吊销 | `relay credential revoke --name alice` 后新建 attach | 新握手返回 `auth`，已建立的会话继续运行 |
+| R20 | 非法重载 | 把 credentials.d 里某个文件改坏后 reload | relay 不退出，旧凭证继续可用，日志有 reload failed |
+| R21 | 目录凭证权限 | 以 relay 用户执行 add，查看文件 | 文件 0600、属主 ttypal，`relay invite` 能找到该凭证 |
+| R22 | 重启持久化 | 新增凭证后 `systemctl restart` | 目录凭证仍在，bridge 自动重连 |
 
 ## 串口吞吐
 

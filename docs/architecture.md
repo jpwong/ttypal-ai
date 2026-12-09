@@ -128,7 +128,9 @@ completion marker.
 - **relay** (`internal/relay`) is a TLS server. It authenticates bridge and
   attach connections with credential publish/consume scopes, enforces a single
   writer lease per endpoint, orchestrates replay, and forwards
-  DATA/GAP/STATUS/TX frames.
+  DATA/GAP/STATUS/TX frames. Credentials come from `tokens.toml` and/or
+  `credentials.d`; a SIGHUP swaps the table atomically without dropping
+  sessions.
 - **bridge** (`internal/bridge`) exposes one local serial endpoint and connects
   outbound to a relay. It keeps the local ring, so an outage does not lose
   history.

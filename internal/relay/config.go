@@ -42,15 +42,20 @@ type Listen struct {
 
 // Server is the [server] section. PublicURL is the address advertised in
 // pairing invites; listen.host may be a wildcard address and is not usable for
-// that purpose.
+// that purpose. PIDFile lets `ttypal relay reload` and credential commands
+// signal the running process without systemd.
 type ServerSection struct {
 	PublicURL string `toml:"public_url"`
 	CAFile    string `toml:"ca_file"`
+	PIDFile   string `toml:"pid_file"`
 }
 
-// Auth is the [auth] section.
+// Auth is the [auth] section. TokensFile is the legacy single table;
+// CredentialsDir holds one TOML file per credential. At least one is required.
+// Both are merged and reloaded on SIGHUP.
 type Auth struct {
-	TokensFile string `toml:"tokens_file"`
+	TokensFile     string `toml:"tokens_file"`
+	CredentialsDir string `toml:"credentials_dir"`
 }
 
 // Limits is the [limits] section.
@@ -121,7 +126,9 @@ func Load(path string) (Config, error) {
 	cfg.Listen.TLSCert = os.ExpandEnv(cfg.Listen.TLSCert)
 	cfg.Listen.TLSKey = os.ExpandEnv(cfg.Listen.TLSKey)
 	cfg.Server.CAFile = os.ExpandEnv(cfg.Server.CAFile)
+	cfg.Server.PIDFile = os.ExpandEnv(cfg.Server.PIDFile)
 	cfg.Auth.TokensFile = os.ExpandEnv(cfg.Auth.TokensFile)
+	cfg.Auth.CredentialsDir = os.ExpandEnv(cfg.Auth.CredentialsDir)
 	if err := cfg.Validate(); err != nil {
 		return cfg, err
 	}
@@ -136,8 +143,8 @@ func (c *Config) Validate() error {
 	if c.Listen.TLSCert == "" || c.Listen.TLSKey == "" {
 		return fmt.Errorf("relay config: listen.tls_cert and listen.tls_key are required")
 	}
-	if c.Auth.TokensFile == "" {
-		return fmt.Errorf("relay config: auth.tokens_file is required")
+	if c.Auth.TokensFile == "" && c.Auth.CredentialsDir == "" {
+		return fmt.Errorf("relay config: auth.tokens_file or auth.credentials_dir is required")
 	}
 	d := Default().Limits
 	if c.Limits.MaxFrame <= 0 {

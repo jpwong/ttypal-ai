@@ -207,6 +207,11 @@ ttypal relay --config /etc/ttypal/relay.toml
 # Admin: mint a pairing invite for a credential
 ttypal relay invite --config /etc/ttypal/relay.toml --credential lab-pc
 
+# Admin: add/revoke a credential without restarting the relay
+ttypal relay credential add --config /etc/ttypal/relay.toml \
+  --name alice --consume 'lab-pc/*@ro'
+ttypal relay credential revoke --config /etc/ttypal/relay.toml --name alice
+
 # Tester/developer PC: import the invite once
 ttypal pair 'ttypal://pair/...'
 

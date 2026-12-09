@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -35,14 +36,139 @@ type Scope = protocol.Scope
 // would publish a working credential in the repository.
 const placeholderPrefix = "REPLACE"
 
+// Credential source limits. Credential files are small by design; the caps keep
+// a misconfigured directory from exhausting memory or file descriptors.
+const (
+	maxCredentialFileBytes = 1 << 20
+	maxCredentials         = 4096
+)
+
+// LoadAuth loads and merges every configured credential source. TokensFile is
+// the legacy single table; CredentialsDir adds one file per credential so a
+// caller can add or revoke a credential without rewriting the whole table.
+// Names and tokens must be unique across all sources.
+func LoadAuth(a Auth) (Tokens, []string, error) {
+	m := &tokenMerger{
+		credentials: make(map[string]Credential),
+		origin:      make(map[string]string),
+		tokens:      make(map[[sha256.Size]byte]string),
+	}
+	sources := 0
+	if file := strings.TrimSpace(a.TokensFile); file != "" {
+		if err := m.addFile(file); err != nil {
+			return Tokens{}, nil, err
+		}
+		sources++
+	}
+	if dir := strings.TrimSpace(a.CredentialsDir); dir != "" {
+		if err := m.addDir(dir); err != nil {
+			return Tokens{}, nil, err
+		}
+		sources++
+	}
+	if sources == 0 {
+		return Tokens{}, nil, fmt.Errorf("relay: no credential source configured (auth.tokens_file or auth.credentials_dir)")
+	}
+	return Tokens{Credentials: m.credentials}, m.warnings, nil
+}
+
+// LoadCredentialsDir loads a directory of per-credential TOML files. Each file
+// uses the same [credentials.<name>] schema as tokens.toml. Files that start
+// with "." or end in ".tmp" are ignored so an atomic write is never observed
+// half-finished.
+func LoadCredentialsDir(dir string) (Tokens, []string, error) {
+	m := &tokenMerger{
+		credentials: make(map[string]Credential),
+		origin:      make(map[string]string),
+		tokens:      make(map[[sha256.Size]byte]string),
+	}
+	if err := m.addDir(dir); err != nil {
+		return Tokens{}, nil, err
+	}
+	return Tokens{Credentials: m.credentials}, m.warnings, nil
+}
+
+type tokenMerger struct {
+	credentials map[string]Credential
+	origin      map[string]string
+	tokens      map[[sha256.Size]byte]string
+	warnings    []string
+}
+
+func (m *tokenMerger) addFile(file string) error {
+	t, err := LoadTokens(file)
+	if err != nil {
+		return err
+	}
+	return m.add(t, file)
+}
+
+func (m *tokenMerger) addDir(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("relay: credentials dir %s: %w", dir, err)
+	}
+	if info, err := os.Stat(dir); err == nil && info.Mode().Perm()&0o077 != 0 {
+		m.warnings = append(m.warnings,
+			fmt.Sprintf("credentials dir %s is readable by group/other; it should be 0700", dir))
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".tmp") || !strings.HasSuffix(name, ".toml") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("relay: credentials dir %s: %w", dir, err)
+		}
+		file := filepath.Join(dir, name)
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("relay: credentials file %s is a symlink", file)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("relay: credentials file %s is not a regular file", file)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			m.warnings = append(m.warnings,
+				fmt.Sprintf("credentials file %s is readable by group/other; it must be 0600", file))
+		}
+		if err := m.addFile(file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *tokenMerger) add(t Tokens, source string) error {
+	for _, name := range sortedKeys(t.Credentials) {
+		c := t.Credentials[name]
+		if prev, ok := m.origin[name]; ok {
+			return fmt.Errorf("relay: credential %q is defined in both %s and %s", name, prev, source)
+		}
+		sum := sha256.Sum256([]byte(c.Token))
+		if prev, ok := m.tokens[sum]; ok {
+			return fmt.Errorf("relay: credential %q reuses the token of %q (%s)", name, prev, source)
+		}
+		if len(m.credentials) >= maxCredentials {
+			return fmt.Errorf("relay: too many credentials (limit %d)", maxCredentials)
+		}
+		m.credentials[name] = c
+		m.origin[name] = source
+		m.tokens[sum] = name
+	}
+	return nil
+}
+
 // LoadTokens reads and validates the credential file.
 func LoadTokens(file string) (Tokens, error) {
 	var t Tokens
 	if file == "" {
 		return t, fmt.Errorf("relay: tokens file not configured")
 	}
-	if _, err := os.Stat(file); err != nil {
+	if info, err := os.Stat(file); err != nil {
 		return t, fmt.Errorf("relay: tokens file %s: %w", file, err)
+	} else if info.Size() > maxCredentialFileBytes {
+		return t, fmt.Errorf("relay: tokens file %s is larger than %d bytes", file, maxCredentialFileBytes)
 	}
 	if _, err := toml.DecodeFile(file, &t); err != nil {
 		return t, fmt.Errorf("relay: parse %s: %w", file, err)

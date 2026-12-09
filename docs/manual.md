@@ -8,6 +8,8 @@ ttypal attach [flags]   remote endpoint through a relay
 ttypal bridge [flags]   expose a local serial port through a relay
 ttypal pair [flags]     import a ttypal://pair/... invite
 ttypal relay [flags]    run the relay (Linux); relay invite mints a pairing URL
+ttypal relay credential  add/list/revoke credentials without a restart
+ttypal relay reload      re-read credentials (SIGHUP) without dropping sessions
 ttypal launch [flags]   launcher form that hands the window to the raw console
 ttypal send [flags] CMD send a command to a running session
 ttypal tail [flags]     follow a running session's log
@@ -555,10 +557,21 @@ ttypal attach lab-pc/sv16 --headless
 ttypal relay --config /etc/ttypal/relay.toml --diagnose
 ttypal relay --config /etc/ttypal/relay.toml
 ttypal relay invite --config /etc/ttypal/relay.toml --credential lab-pc
+ttypal relay credential add --config /etc/ttypal/relay.toml \
+  --name alice --consume 'lab-pc/*@ro'
+ttypal relay credential list --config /etc/ttypal/relay.toml
+ttypal relay credential revoke --config /etc/ttypal/relay.toml --name alice
+ttypal relay reload --config /etc/ttypal/relay.toml
 ```
 
-TLS is mandatory. Tokens are plaintext in `tokens.toml` and must be `0600`; the
-relay warns at startup when the file is group/other readable.
+Credentials come from `auth.tokens_file` and/or `auth.credentials_dir`
+(one `<name>.toml` per credential). Both are plaintext and must be `0600`; the
+relay warns when a file is group/other readable. `relay credential` and
+`relay reload` SIGHUP the running process (`[server].pid_file`) and apply to
+new handshakes only, so issuing or revoking a credential does not drop live
+bridge/attach sessions. A reload that fails validation keeps the previous
+table and the process stays up. Run the commands as the relay user (`ttypal`)
+so the relay can read the files.
 
 The relay enforces credential publish/consume scopes, one bridge and one client
 per endpoint, a write lease with expiry, replay orchestration, control-frame
@@ -567,8 +580,8 @@ priority, queue limits, heartbeat deadlines and audit logging. See
 `relay.toml.example` / `tokens.toml.example`.
 
 `relay invite` reads `[server].public_url` (or `--url`) and embeds
-`[server].ca_file` (or `--ca`; defaults to the TLS certificate). It does not
-modify `tokens.toml`.
+`[server].ca_file` (or `--ca`; defaults to the TLS certificate). It reads both
+credential sources and never modifies them.
 
 For local tests, generate a development CA:
 

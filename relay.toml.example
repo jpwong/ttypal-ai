@@ -1,6 +1,10 @@
 # ttypal relay configuration example (Linux only).
 # Install to /etc/ttypal/relay.toml and run:
 #   ttypal relay --config /etc/ttypal/relay.toml
+#
+# Reload credentials without dropping sessions:
+#   systemctl reload ttypal-relay     # or: ttypal relay reload --config ...
+# A failed reload keeps the previous credential table.
 
 [listen]
 host = "0.0.0.0"
@@ -14,9 +18,18 @@ tls_key = "/etc/ttypal/relay.key"
 public_url = "tls://relay.example:7443"
 # CA bundle embedded in pairing invites; defaults to listen.tls_cert.
 # ca_file = "/etc/ttypal/ca.pem"
+# Written at startup so `ttypal relay reload` and `ttypal relay credential`
+# can SIGHUP this process without systemd.
+pid_file = "/run/ttypal/relay.pid"
 
 [auth]
+# Legacy single table. Keep it for bootstrap/lab credentials, or replace it
+# with credentials_dir. At least one source is required.
 tokens_file = "/etc/ttypal/tokens.toml"
+# One TOML file per credential, named <credential>.toml. `ttypal relay
+# credential add` writes here; `ttypal relay credential revoke` deletes here.
+# Reload applies changes to new handshakes only.
+credentials_dir = "/var/lib/ttypal/credentials.d"
 
 [limits]
 max_frame = 65536
