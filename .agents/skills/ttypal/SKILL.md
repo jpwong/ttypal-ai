@@ -180,9 +180,12 @@ ttypal send -S <session> --expect 'login: ' 'root'
 ttypal send -S <session> --expect 'Password: ' --wait --prompt '# ' 'secret'
 ```
 
-`--timeout` accepts Go durations (`30s`, `2m`). The JSON control API (one
-request line / one response line on the session socket) exposes the same
-operations:
+`--timeout` accepts Go durations (`30s`, `2m`). `data` is limited to 4096
+bytes (the appended CRLF is not counted). If a send is too long, the CLI exits
+2 before connecting; the API returns `code: too_large` with the actual size and
+the limit. Split the payload into several sends instead of one long line. The
+JSON control API (one request line / one response line on the session socket)
+exposes the same operations:
 
 | cmd | fields | use |
 |-----|--------|-----|
@@ -197,7 +200,9 @@ operations:
 | `bridge` | `action` (`on`/`off`/`status`), `relay`, `platform_id`, `endpoint_id`, `token`, `ca_file`, `insecure` | publish this session |
 
 `ttypal send --wait` exits non-zero with `code: wait_timeout` on timeout and
-still prints the partial output.
+still prints the partial output. An oversized command exits non-zero with
+`code: too_large` and writes nothing; the message states the size and the
+4096-byte limit.
 
 ### Prompt matching
 

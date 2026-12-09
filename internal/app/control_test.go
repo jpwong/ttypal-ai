@@ -1,8 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/jpwong/ttypal-ai/internal/api"
 )
 
 func TestReorderCtlArgs(t *testing.T) {
@@ -33,5 +37,31 @@ func TestReorderCtlEqualsForm(t *testing.T) {
 	want := []string{"--relay=tls://x:1", "--platform=lab-pc", "--endpoint=sv15", "bridge", "on"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v\nwant %#v", got, want)
+	}
+}
+
+func TestRunSendRejectsOversizedCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := RunSend([]string{strings.Repeat("a", api.MaxSendBytes+1)}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	for _, want := range []string{"4097", "4096", "split"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr = %q, want it to mention %q", stderr.String(), want)
+		}
+	}
+
+	// The check runs before any session lookup, so a command at the limit
+	// proceeds to the (missing) session instead of failing on size. The
+	// explicit name keeps the test away from live sessions on this machine.
+	stdout.Reset()
+	stderr.Reset()
+	code = RunSend([]string{"-S", "__ttypal_test_missing__", strings.Repeat("a", api.MaxSendBytes)}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 (missing session), stderr = %q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "over the") {
+		t.Fatalf("at-limit command was rejected: %q", stderr.String())
 	}
 }

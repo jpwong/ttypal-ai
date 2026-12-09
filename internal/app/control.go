@@ -119,6 +119,10 @@ func RunSend(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ttypal send: missing command")
 		return 2
 	}
+	if len(command) > api.MaxSendBytes {
+		fmt.Fprintf(stderr, "ttypal send: command is %d bytes, over the %d-byte limit (CRLF is appended automatically); split it into shorter sends\n", len(command), api.MaxSendBytes)
+		return 2
+	}
 
 	client, err := flags.client()
 	if err != nil {

@@ -106,6 +106,10 @@ Request commands:
 | `share rw\|ro` | choose the share mode |
 | `log` | return the active log path |
 
+The four write commands cap `data` at `MaxSendBytes` (4096 bytes); the CRLF
+appended by the API is not counted. An oversized request is rejected with
+`too_large` before anything is written or any expect/prompt wait starts.
+
 `send_wait` and `expect_send_wait` take a sequence mark before writing and only
 accept a prompt that appears after it, including a prompt in the echoed command
 line only when it ends its line. This prevents a prompt from the previous

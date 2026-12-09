@@ -93,6 +93,8 @@ RX 历史环和回放区间计算。
 | `TestSendWaitIgnoresPromptInsideCommandEcho` | 回显行里的 prompt 不算完成 |
 | `TestSendWaitTimesOutWhenOnlyTheEchoContainsThePrompt` | 只有回显包含 prompt 时超时 |
 | `TestExpectSendAndExpectSendWait` | 先等文本再发送 |
+| `TestSendDataLimit` | 4096 字节 `data` 可发送（写入 data+CRLF），4097 字节返回 `too_large` 且不写入 |
+| `TestSendDataLimitRejectsBeforeWaiting` | 四个写命令在读 expect/prompt 之前就拒绝超限请求；空 data 仍是 `bad_request` |
 | `TestLongSendWaitStillGetsAResponse` | 长时间等待仍有响应写回 |
 | `TestOversizedRequestIsRejected` | 超过请求上限 1 字节的请求被拒绝 |
 | `TestTCPAuthentication` | Windows 风格 TCP 必须带 token |
@@ -220,6 +222,7 @@ bridge/relay 配置。
 | 用例 | 说明 |
 |---|---|
 | `TestReorderCtlArgs` / `TestReorderCtlEqualsForm` | ctl 子命令参数顺序兼容 |
+| `TestRunSendRejectsOversizedCommand` | 超过 4096 字节的 send 在连接会话前退出 2，并说明实际长度和上限 |
 | `TestWriteWebReady` | ready 行是一条带 url/token 的 JSON，写到继承的描述符 |
 | `TestWriteWebReadyRefusesStdStreams` | 拒绝 fd 0/1/2，避免关掉标准流 |
 | `TestWebGatewayServesLiveSession` | 真实 `clientBackend` + 网关 + WebSocket：hello、回放、实时帧、status 一致 |

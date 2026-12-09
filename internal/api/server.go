@@ -83,6 +83,27 @@ type Server struct {
 // never sends a newline makes the server allocate until the deadline.
 const maxRequestLine = 1 << 20
 
+// MaxSendBytes bounds the command text accepted by send, send_wait,
+// expect_send and expect_send_wait. The API appends CRLF before writing, so up
+// to two more bytes reach the device. A serial write blocks other writers for
+// as long as the UART needs to drain it, and a command is meant to be a line,
+// not a bulk transfer.
+const MaxSendBytes = 4096
+
+// sendDataError validates the data field of a write command. It returns nil
+// when the data may be written.
+func sendDataError(data string) map[string]any {
+	if data == "" {
+		return errorResp("bad_request", "missing field: data")
+	}
+	if len(data) > MaxSendBytes {
+		return errorResp("too_large", fmt.Sprintf(
+			"send data is %d bytes, over the %d-byte limit (CRLF is appended automatically); split the payload into shorter sends",
+			len(data), MaxSendBytes))
+	}
+	return nil
+}
+
 // New builds a server. The listener is only created by Start.
 func New(backend Backend, name, port string, baud int, logger *slog.Logger) *Server {
 	if logger == nil {
@@ -301,8 +322,8 @@ func (s *Server) dispatch(req request) map[string]any {
 	}
 	switch cmd {
 	case "send":
-		if req.Data == "" {
-			return errorResp("bad_request", "missing field: data")
+		if resp := sendDataError(req.Data); resp != nil {
+			return resp
 		}
 		if err := s.backend.Write(appendCRLF(req.Data)); err != nil {
 			return errorResp("write_error", err.Error())
@@ -310,14 +331,14 @@ func (s *Server) dispatch(req request) map[string]any {
 		return ok()
 
 	case "send_wait":
-		if req.Data == "" {
-			return errorResp("bad_request", "missing field: data")
+		if resp := sendDataError(req.Data); resp != nil {
+			return resp
 		}
 		return s.sendWait(req)
 
 	case "expect_send", "expect_send_wait":
-		if req.Data == "" {
-			return errorResp("bad_request", "missing field: data")
+		if resp := sendDataError(req.Data); resp != nil {
+			return resp
 		}
 		if req.Expect == "" {
 			return errorResp("bad_request", "missing field: expect")

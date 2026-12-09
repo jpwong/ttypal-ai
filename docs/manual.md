@@ -336,7 +336,13 @@ ttypal ctl    -S _dev_ttyUSB0 share ro
 {"cmd":"log"}
 ```
 
-`send` appends CRLF. `send_wait` and `expect_send_wait` start collecting after
+`send` appends CRLF. The four write commands (`send`, `send_wait`,
+`expect_send`, `expect_send_wait`) accept at most 4096 bytes of `data`; the
+appended CRLF is not counted. A larger request is rejected with
+`{"code":"too_large", ...}` before anything is written or any wait starts; the
+message reports the actual size and the limit. Split long payloads into several
+sends. The CLI applies the same check before it contacts the session.
+`send_wait` and `expect_send_wait` start collecting after
 the request, so a prompt from an earlier console state does not complete the
 command. ANSI sequences and log timestamps are stripped before matching.
 
@@ -348,8 +354,8 @@ command. ANSI sequences and log timestamps are stripped before matching.
 ```
 
 Stable codes: `bad_request`, `unknown_command`, `unauthorized`, `write_error`,
-`wait_timeout`, `bridge_error`, `internal_error`. Branch on `code`, not on
-`message`.
+`too_large`, `wait_timeout`, `bridge_error`, `internal_error`. Branch on `code`,
+not on `message`.
 
 ### Security
 

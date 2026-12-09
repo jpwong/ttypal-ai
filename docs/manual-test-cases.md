@@ -21,7 +21,7 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board
 | # | 测试点 | 命令 | 预期 |
 |---|---|---|---|
 | S01 | fire-and-forget | `ttypal send -S board "echo hello"` | exit 0，板子执行 |
-| S02 | 空命令 | `ttypal send -S board` | exit 0，发送回车 |
+| S02 | 空命令 | `ttypal send -S board` | exit 2，提示 missing command；需要空行时用 `ttypal ctl -S board probe` |
 | S03 | 等待输出 | `ttypal send -S board --wait --prompt '# ' "uname -a"` | exit 0，返回 uname |
 | S04 | 多行输出 | `ttypal send -S board --wait --prompt '# ' "ls /"` | exit 0，返回多行 |
 | S05 | 长命令（>80 字符） | 发送带多个管道的长命令并等待 prompt | exit 0，输出完整 |
@@ -31,6 +31,8 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board
 | S07 | 超时 | `ttypal send -S board --wait --prompt "NEVER_MATCH" --timeout 2s "ls"` | exit 非 0，报超时并保留已收集输出 |
 | S08 | 特殊字符 | `ttypal send -S board "echo 'hello world' && echo \$HOME"` | 正确发送 |
 | S09 | Unicode | `ttypal send -S board "echo 你好世界"` | 正确发送 |
+| S10 | 4096 字节上限内 | `ttypal send -S board "$(python3 -c 'print("A"*4096, end="")')"` | exit 0；板上用 `printf %s ... \| wc -c` 能数到全部字节 |
+| S11 | 超过 4096 字节 | 同上但发 4097 字节 | 连接会话前 exit 2，提示实际 4097 字节和 4096 上限，板子收不到输入 |
 
 ## expect / expect_send
 
@@ -77,6 +79,8 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board
 | A07 | 两个 session | 不同串口/端口启动两个 session | 互不干扰，`-S` 各自可用 |
 | A08 | 旧实例退出 | 同名 session 重启后关闭旧实例 | 新 socket 不被删除 |
 | A09 | 会话名冲突 | 先在 ttyUSB1 启动 `--session ps25`，再在 ttyUSB3 用同名启动 | 第二次 exit 1，提示已有 pid/端口；`ttypal ls` 仍只有 ttyUSB1 |
+| A10 | send 超限 | 向 socket 发 `{"cmd":"send","data":"<4097 bytes>"}` | `{"status":"error","code":"too_large",...}`，message 含实际长度和 4096 上限，板子无输入 |
+| A11 | 超限先于等待 | 发 `{"cmd":"expect_send","expect":"NEVER","data":"<4097 bytes>"}` | 立即返回 `too_large`，不会先等 `NEVER` |
 
 ## raw console
 

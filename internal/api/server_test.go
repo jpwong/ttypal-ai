@@ -590,6 +590,64 @@ func roundTrip(socket, token string, req map[string]any, timeout time.Duration) 
 	return resp, nil
 }
 
+func TestSendDataLimit(t *testing.T) {
+	_, backend, socket := startAPI(t)
+
+	atLimit := strings.Repeat("a", MaxSendBytes)
+	resp := call(t, socket, map[string]any{"cmd": "send", "data": atLimit})
+	if resp["status"] != "ok" {
+		t.Fatalf("send at limit = %v", resp)
+	}
+	if got := len(backend.dev.Written()); got != MaxSendBytes+2 {
+		t.Fatalf("written %d bytes, want %d (data + CRLF)", got, MaxSendBytes+2)
+	}
+
+	over := strings.Repeat("b", MaxSendBytes+1)
+	before := len(backend.dev.Written())
+	resp = call(t, socket, map[string]any{"cmd": "send", "data": over})
+	if resp["code"] != "too_large" {
+		t.Fatalf("resp = %v, want too_large", resp)
+	}
+	msg, _ := resp["message"].(string)
+	if !strings.Contains(msg, "4097") || !strings.Contains(msg, "4096") {
+		t.Fatalf("message = %q, want the actual size and the limit", msg)
+	}
+	if got := len(backend.dev.Written()); got != before {
+		t.Fatalf("rejected send wrote %d bytes, want 0", got-before)
+	}
+}
+
+func TestSendDataLimitRejectsBeforeWaiting(t *testing.T) {
+	_, backend, socket := startAPI(t)
+
+	over := strings.Repeat("a", MaxSendBytes+1)
+	requests := []map[string]any{
+		{"cmd": "send", "data": over},
+		{"cmd": "send_wait", "data": over, "prompt": "never", "timeout": 1},
+		{"cmd": "expect_send", "expect": "never", "data": over, "timeout": 1},
+		{"cmd": "expect_send_wait", "expect": "never", "data": over, "prompt": "never", "timeout": 1},
+	}
+	for _, req := range requests {
+		start := time.Now()
+		resp := call(t, socket, req)
+		if resp["code"] != "too_large" {
+			t.Fatalf("%v = %v, want too_large", req["cmd"], resp["code"])
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("%v took %v, want an immediate rejection", req["cmd"], elapsed)
+		}
+	}
+	if got := len(backend.dev.Written()); got != 0 {
+		t.Fatalf("rejected requests wrote %d bytes", got)
+	}
+
+	// The empty-data error is unchanged by the shared validation.
+	resp := call(t, socket, map[string]any{"cmd": "send"})
+	if resp["code"] != "bad_request" {
+		t.Fatalf("empty send = %v, want bad_request", resp)
+	}
+}
+
 func TestExpectSendAndExpectSendWait(t *testing.T) {
 	_, backend, socket := startAPI(t)
 	token := tokenFor(t, socket)
