@@ -236,3 +236,7 @@ make -C desktop dev    # 或 make -C desktop build（需要 GTK4/WebKitGTK 6.0 �
 | D08 | 捆绑优先级 | `build/bin/` 放内核，`PATH` 放另一个版本 | 使用同目录内核；`TTYPAL_BIN` 可覆盖 |
 | D09 | 非 loopback 拒绝 | 手工把 discovery 的 `web` 改成非 loopback | open 失败，不开窗 |
 | D10 | 无控制台会话 | 列表里存在不带 `--web` 的会话 | open 按钮禁用并提示 |
+| D11 | AI/CLI 安装选项 | 安装时选择“安装给 AI/命令行使用” | `command -v ttypal` 成功；`ttypal version --json` 能力与壳一致；输出 skill 路径 |
+| D12 | AppImage 升级后 CLI | 移动/升级 AppImage 后再执行 `ttypal ls` | `~/.local/bin/ttypal` 仍可用且版本与新壳一致，skill 已刷新 |
+| D13 | 不安装 AI 选项 | 安装时只选 GUI | PATH 不变、不写 skill；桌面功能正常 |
+| D14 | 重复安装/卸载 | 重复执行 AI 安装，再卸载 | 幂等，无重复 PATH 项；卸载后无残留文件和 PATH 项 |

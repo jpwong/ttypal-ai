@@ -272,11 +272,48 @@ desktop/              独立 module, go 1.26, module .../ttypal-ai/desktop
 | Windows | NSIS/MSI；WebView2 采用“缺失时给出下载链接”而不是内嵌；未签名需在文档写明 SmartScreen |
 | Linux | AppImage + deb；GTK4/WebKitGTK 依赖写进包信息；CI 用 ubuntu-24.04 构建 |
 
+### AI/CLI 安装（所有打包方式必做）
+
+只装桌面壳会让 AI 找不到 `ttypal` 命令，也拿不到当前版本的 skill。因此
+**deb/rpm、AppImage、Windows 安装器和便携 tarball 都必须提供“安装给 AI/命令行使用”
+的选项**，不能只装 GUI：
+
+- **内核落到 PATH**：
+  - deb/rpm：`/usr/bin/ttypal` 与壳同包同版本。
+  - AppImage/便携包：把 `usr/bin/ttypal` **复制**到 `~/.local/bin/ttypal`
+    （不能软链到 AppImage 临时挂载点）；需要时询问后再把该目录加入 PATH，
+    不静默修改 shell 配置。
+  - Windows：复制到 `%LOCALAPPDATA%\ttypal\bin\ttypal.exe` 并加入用户 PATH。
+- **skill 一起安装/刷新**：把包内的 `SKILL.md` 放到稳定目录并输出路径；
+  用户改过的 skill 不静默覆盖，按版本目录加指针或先确认。
+- **安装后自检**：执行 `ttypal version --json`，确认 `ls-json`、`web`、
+  `web-url`、`web-write` 等能力与壳一致；再确认 skill 中列出当前命令。
+- **升级同步**：壳更新时刷新 CLI 副本和 skill，或至少提示版本不一致；
+  CLI 与壳必须同 tag，避免协议/参数漂移。
+- **可卸载**：记录安装清单，卸载只删除安装器添加的文件和 PATH 项。
+
+计划提供无 GUI 的入口，供安装器和 AppImage 首次运行调用：
+
+```text
+ttypal-desktop --install-cli [--prefix DIR] [--skill-dir DIR] [--yes]
+ttypal-desktop --uninstall-cli
+```
+
+验收：
+
+1. 新机器选择“安装给 AI”后，新终端能直接 `command -v ttypal`、
+   `ttypal version --json`、`ttypal ls/send/tail/ctl`；skill 可被发现。
+2. AppImage 移动或升级后，`~/.local/bin/ttypal` 仍可用且版本与壳一致。
+3. 不选该选项时只装 GUI，不改 PATH、不写 skill。
+4. 重复安装幂等：不重复 PATH 项，不覆盖用户修改过的 skill。
+5. 卸载后没有残留文件或 PATH 项。
+
 ### 验收
 
 - 关闭列表窗口即退出；本壳启动的会话仍存活时，询问保留还是停止。
 - 关闭终端窗口只关视图，会话继续跑。
 - 壳启动时若 `ttypal` 不存在或过旧，给出可操作的提示。
+- 每种安装方式都提供“安装给 AI/命令行使用”的选项（见上），装完 CLI 在 PATH、skill 已刷新。
 - 更新后 `ttypal` 与壳版本一致（打包阶段）。
 - CI：核心 job（Go 1.22）与壳 job（Linux cgo）互不阻塞。
 
@@ -321,6 +358,7 @@ M0 Wails 验证 ────────┴──────► M4 桌面壳（
 | 误触输入打断板子 | 数据损坏 | 默认只读；单写者租约；头部常显写状态；`--web-write` 显式开启 |
 | 贪心自动 resize | 打断全屏程序 | 只提供按钮，不自动发送 |
 | 壳与内核版本漂移 | 命令/参数不兼容 | 同包发布 + 启动能力探测 |
+| 只装 GUI 时 AI 找不到 CLI/skill 过旧 | 后台自动化不可用或按旧命令操作 | 每种安装包都提供 AI/CLI 安装选项；安装后自检能力并刷新 skill |
 | 更新时替换正在运行的二进制 | 更新失败 | 用 Wails v3 updater（Windows rename-aside + `.old` 清理） |
 | 没有带板子的 CI | 回归靠人工 | M1.1 与每个里程碑后的 W 系列用例 |
 

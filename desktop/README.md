@@ -86,6 +86,25 @@ TTYPAL_BIN=/path/to/ttypal TTYPAL_TEST_PORT=/dev/ttyUSB3 TTYPAL_TEST_BAUD=150000
 Sessions started before the shell (or by `ttypal` directly) are listed but not
 marked as owned, and the quit dialog does not stop them.
 
+## Packaging
+
+Every release channel (archives, deb/rpm, AppImage, Windows installer) must offer
+an explicit **install for AI / command line** option. Without it an agent only
+sees the GUI and cannot run `ttypal ls/send/tail/ctl`.
+
+- Install the bundled `ttypal` to a stable PATH location: `/usr/bin/ttypal` for
+  deb/rpm, a copy in `~/.local/bin` for AppImage (never a symlink into the
+  temporary AppImage mount), `%LOCALAPPDATA%\ttypal\bin` plus the user PATH on
+  Windows.
+- Install/refresh the matching `SKILL.md` to a stable directory and print its
+  path; do not overwrite a user-modified skill without confirmation.
+- Run `ttypal version --json` after installation and report the capability list,
+  so the CLI and shell cannot silently drift.
+- Record an install manifest so uninstall removes only what the installer added.
+- Planned headless entry point:
+  `ttypal-desktop --install-cli [--prefix DIR] [--skill-dir DIR] [--yes]` and
+  `--uninstall-cli`.
+
 ## Layout
 
 ```text

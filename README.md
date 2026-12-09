@@ -181,8 +181,9 @@ make -C desktop build   # release: GTK4 + WebKitGTK 6.0
 
 The prototype is Linux-first. Closing the list window quits the shell; sessions
 it started are kept or stopped through an explicit dialog. Packaging, signing,
-self-update and tray residency are not implemented yet. Details:
-[desktop/README.md](desktop/README.md).
+self-update and tray residency are not implemented yet. Every release channel
+must offer an **install for AI / command line** option that puts `ttypal` on
+PATH and refreshes the skill. Details: [desktop/README.md](desktop/README.md).
 
 ## Remote serial
 
