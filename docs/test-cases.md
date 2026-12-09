@@ -103,6 +103,10 @@ RX 历史环和回放区间计算。
 | `TestBridgeAndShareControls` | bridge/share 运行时控制 |
 | `TestLogAndUnknown` | log 命令与未知命令错误码 |
 | `TestLiveSession` | 只把 API 有响应的会话视为 live；关闭后不再 live |
+| `TestSessionFileRecordsWebConsole` | `SetWeb` 在 `Start` 前写入，发现文件带上 `web`/`web_token` |
+| `TestSetWebAfterStartFails` | `Start` 之后再 `SetWeb` 报错，而不是静默无效 |
+| `TestValidWebURL` | 只接受 loopback 的 http/https；远程地址、非 http、裸 host 都被拒 |
+| `TestLoadSessionRejectsForeignWebURL` | 被植入的发现文件若把控制台指向远程页面，整条记录被拒 |
 
 ## internal/link
 
@@ -202,11 +206,48 @@ bridge/relay 配置。
 
 ## internal/app
 
-控制 CLI 参数兼容。
+控制 CLI 参数兼容，以及网关接线。
 
 | 用例 | 说明 |
 |---|---|
 | `TestReorderCtlArgs` / `TestReorderCtlEqualsForm` | ctl 子命令参数顺序兼容 |
+| `TestWriteWebReady` | ready 行是一条带 url/token 的 JSON，写到继承的描述符 |
+| `TestWriteWebReadyRefusesStdStreams` | 拒绝 fd 0/1/2，避免关掉标准流 |
+| `TestWebGatewayServesLiveSession` | 真实 `clientBackend` + 网关 + WebSocket：hello、回放、实时帧、status 一致 |
+| `TestWebGatewayWriteWiring` | `--web-write` 传到网关；按键经真实 backend 写到设备 |
+| `TestWebURLPrintsAddressWithToken` | `web-url -S` 输出带 token 的 URL |
+| `TestWebURLJSONSplitsURLAndToken` | `--json` 把 url 和 token 分开，供桌面壳使用 |
+| `TestWebURLNoToken` | `--no-token` 只输出裸 URL |
+| `TestWebURLWithoutConsoleExplainsTheFlag` | 会话没有 `--web` 时退出 1 并提示加 `--web` |
+| `TestListJSONExposesWebWithoutToken` | `ls --json` 带 `web`，且绝不输出 token |
+| `TestVersionJSONListsCapabilities` | `version --json` 的字段和 capabilities 列表 |
+
+## internal/web
+
+只读浏览器控制台。
+
+| 用例 | 说明 |
+|---|---|
+| `TestNormalizeAddr` | `--web` 简写归一；裸端口和 `:端口` 都落到 loopback，`0` 取随机端口 |
+| `TestStatusRequiresToken` | 无 token / 错 token 返回 401，正确 token 返回计数器 |
+| `TestPageSetsCookieAndDropsToken` | 页面首次带 token 换 HttpOnly、SameSite=Strict 的 cookie 并重定向，之后靠 cookie 取页面和静态资源 |
+| `TestForeignHostRejected` | `Host` 不是本监听地址时 403（防 DNS rebinding） |
+| `TestForeignOriginRejected` | 跨源 `Origin` 的 WebSocket 握手被拒 |
+| `TestWebSocketWithoutToken` | 无 token 的升级请求返回 401 |
+| `TestReplayThenLive` | 先回放历史帧再收实时帧，hello 声明 read_only |
+| `TestResumeFromSeq` | `from_seq` 精确续传，不重复不跳过 |
+| `TestReplayIsChunked` | 大段回放拆成 ≤32 KiB 的帧，seq 连续 |
+| `TestGapIsVisibleInSeq` | 环形缓冲区溢出后首帧 seq 等于 oldest，浏览器据此画 gap |
+| `TestBadFromSeq` | 非法的 `from_seq` 返回 400 |
+| `TestSessionEndSendsEnd` | 会话结束时下发 `end` 并正常关闭 |
+| `TestStateMessagesCarryCounters` | 周期性 `state` 帧带 rx_seq 和端口 |
+| `TestReadOnlyGatewayHasNoWriteRoute` | 向网关 POST 写接口得到 405/404，确认没有写路径 |
+| `TestURLWithTokenEscapesSecret` | token 在 URL 中正确转义 |
+| `TestReadOnlyRejectsInput` | 只读网关收到键盘帧先回 `read_only` 再关闭，且不写设备 |
+| `TestWriteModeTypesToDevice` | 可写模式下键盘字节到达设备 |
+| `TestLeaseIsExclusive` | 写租约互斥：等待者输入被丢弃，`takeover` 后原持有者立即失效 |
+| `TestLeaseHandsOverOnDisconnect` | 持有者断开后租约自动移交给等待者（刷新不降级为只读） |
+| `TestTakeoverIgnoredWhenReadOnly` | 只读模式下 `takeover` 不产生租约 |
 
 ## internal/launchui
 

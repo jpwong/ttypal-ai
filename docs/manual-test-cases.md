@@ -106,6 +106,44 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board
 | H08 | 停止会话 | `ttypal stop -S board` | 进程退出，`ttypal ls` 不再显示 |
 | H09 | 停止超时 | 进程忽略 SIGTERM 时 `ttypal stop --timeout 2s` | exit 1 并提示未退出 |
 
+## 浏览器控制台
+
+先启动带网关的会话：
+
+```bash
+ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:7681
+```
+
+启动行会打印 `web console ready url=http://127.0.0.1:7681/?token=...`，用浏览器打开该 URL。
+
+| # | 测试点 | 操作 | 预期 |
+|---|---|---|---|
+| W01 | 打开页面 | 浏览器打开启动行的 URL | 页面加载，状态为 LIVE，标题栏显示 session/端口/波特率/READ-ONLY |
+| W02 | 历史回放 | 板子先输出几行，再打开页面 | 打开即看到最近的输出，不需要重新触发 |
+| W03 | 刷新续传 | 按 F5 | 内容不重复、不丢行，随后继续实时刷新 |
+| W04 | 实时输出 | 在板子上执行 `dmesg` | 1 秒内出现在页面，自动滚到底部 |
+| W05 | 无 token | 新开隐私窗口访问不带 token 的地址 | 401 页面要求输入 token，输入后正常 |
+| W06 | 错误 token | 用错误 token 访问 | 仍为 401，不泄露会话信息 |
+| W07 | 只读 | 点击终端并敲键盘；`curl -X POST 'http://127.0.0.1:7681/api/send?token=...'` | 页面不接受输入；POST 返回 405 |
+| W08 | 跨源 Host | `curl -H 'Host: evil.example' 'http://127.0.0.1:7681/api/status?token=...'` | 403 |
+| W09 | 中文与颜色 | 板子输出带 ANSI 颜色和中文的行 | 颜色正确，中文不乱码 |
+| W10 | gap 标记 | 让板子连续输出超过 8 MiB，或把页面标签挂起一段时间再恢复 | 出现 `[ttypal] gap: lost N bytes`，之后继续实时 |
+| W11 | 会话结束 | `ttypal stop -S board` | 页面显示 `session ended`，不再重连 |
+| W12 | headless + 网关 | `--headless --web 0` 启动 | 启动输出含 `web=http://...`，URL 可正常打开 |
+| W13 | attach + 网关 | `ttypal attach <平台>/<端点> --web 127.0.0.1:7682` | 浏览器能看到远端输出 |
+| W14 | 多会话 cookie | 同一主机开两个会话，各自 `--web` 不同端口，在同一浏览器分别打开 | 两个页面都正常，互不串 token |
+| W15 | 裸端口绑定 | `--web 7681` | 只监听 127.0.0.1；`ss -ltn` 中不是 0.0.0.0 |
+| W16 | 查询已运行会话 | 另开终端执行 `ttypal web-url -S board` | 输出带 token 的 URL，浏览器打开即可看到同一会话 |
+| W17 | JSON 契约 | `ttypal ls --json` / `ttypal version --json` | `ls` 的 `web` 字段无 token；`version` 的 capabilities 含 `web-url` |
+| W18 | headless 会话查询 | `--headless --web 0` 启动后执行 `ttypal web-url -S board` | 返回实际端口，URL 可打开 |
+| W19 | 写入 | `--web-write` 启动后在页面输入 `uname -a` 回车 | 板子执行并返回结果 |
+| W20 | 默认只读 | 不带 `--web-write` 时在页面敲键 | 板子无任何输入；服务端主动拒绝键盘帧 |
+| W21 | 租约互斥 | 两个标签页打开同一会话 | 一个显示 `WRITE`，另一个显示 `OTHER TAB WRITES` 且无法输入 |
+| W22 | 接管 | 在等待页点 `take over` | 租约切换，原页面立即变为 `OTHER TAB WRITES` 并不能再输入 |
+| W23 | 尺寸 | 持有租约时点 `match size`，随后在板子执行 `stty size` | 返回与浏览器终端一致的行数和列数 |
+| W24 | 刷新移交 | 刷新持有租约的标签页 | 新页面自动重新获得 `WRITE`，不需要点接管 |
+| W25 | 全屏程序 | `--web-write` 下在板子运行 `top`，用方向键和 `q` 操作 | 按键正确，退出后 shell 正常 |
+
 ## launcher
 
 | # | 测试点 | 操作 | 预期 |

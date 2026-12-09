@@ -98,6 +98,10 @@ Useful flags:
 | `--no-api` | disable the control socket |
 | `--share` | `rw` or `ro` for remote sharing |
 | `--bridge*` | publish this session to a relay |
+| `--web` | serve the browser console (`127.0.0.1:7681`, `0` = free port); read-only without `--web-write` |
+| `--web-token` | fixed console token (default: random per run) |
+| `--web-ready-fd` | write the console URL and token as one JSON line to this descriptor |
+| `--web-write` | allow typing from the browser console (default: read-only) |
 
 ### Raw console
 
@@ -137,6 +141,86 @@ The process survives closing the terminal. The parent fails with a clear message
 when the port is busy or missing at startup instead of leaving a retry loop
 behind. Diagnostics from the child go to `headless-<session>.log` in the log
 directory.
+
+### Browser console
+
+`--web` adds an HTTP listener to the same process that owns the serial port and
+serves an xterm.js page:
+
+```bash
+ttypal client --port /dev/ttyUSB0 --baud 115200 --web 127.0.0.1:7681
+# web console ready url=http://127.0.0.1:7681/?token=4f2c... read_only=true
+```
+
+The gateway is a session subscriber, not a wrapper around the control API:
+
+- RX bytes come from the session hub, so the page sees the same byte stream and
+  the same sequence numbers as the raw console.
+- A first visit replays the ring (8 MiB by default) and then follows live data.
+- A reload reconnects with `from_seq` set to the last byte the page rendered, so
+  nothing is duplicated and nothing is silently skipped.
+- Bytes that fell out of the ring, or that a slow tab missed, are rendered as
+  `[ttypal] gap: lost N bytes`, matching the console log marker.
+
+Address and token:
+
+| Invocation | Listener |
+|---|---|
+| `--web 7681` | `127.0.0.1:7681` |
+| `--web :7681` | `127.0.0.1:7681` (never all interfaces by accident) |
+| `--web 0` | `127.0.0.1`, OS-assigned port |
+| `--web 0.0.0.0:7681` | all interfaces, with a warning in the log |
+
+The token is printed once in the startup line. It is accepted as `?token=...`,
+stored in an HttpOnly, SameSite=Strict cookie and then removed from the address
+bar. The gateway rejects requests whose `Host` is not the listener and browser
+sockets whose `Origin` is not its own page, so a hostile page cannot reach a
+console through DNS rebinding or a plain cross-origin `fetch`.
+
+`--headless` reports the URL in its startup output:
+
+```text
+session=board pid=4242 port=/dev/ttyUSB0 socket=... log=... daemon_log=...
+web=http://127.0.0.1:7681/?token=4f2c...
+```
+
+`--web-ready-fd 3` writes one JSON line (`{"url":...,"token":...}`) to an
+inherited descriptor, which is how a desktop shell learns the port when it
+passed `--web 0`; the descriptor must be 3 or higher. `ttypal attach --web ...`
+serves a remote endpoint the same way.
+
+While the session runs, its address is recorded in the discovery file, so
+`ttypal web-url -S <session>` prints it later without restarting anything:
+
+```bash
+$ ttypal web-url -S board
+http://127.0.0.1:7681/?token=4f2c...
+```
+
+Schemas: [Machine-readable interfaces](#machine-readable-interfaces).
+
+### Typing
+
+`--web-write` gives the page a keyboard. It is off by default: the console is
+often a root shell, so a stray click must not be able to type into it.
+
+```bash
+ttypal client --port /dev/ttyUSB0 --baud 1500000 --web 127.0.0.1:7681 --web-write
+```
+
+One browser tab holds the keyboard lease at a time. The others show
+`OTHER TAB WRITES` and a `take over` button, and lose input the moment the lease
+moves. Closing or reloading the holder's tab hands the lease to the oldest
+waiting tab automatically, so a refresh does not leave you read-only. The lease
+only arbitrates browsers: `ttypal send` and the raw console still write directly.
+
+Without `--web-write` the server refuses keyboard frames with `read_only`; hiding
+the button is not what protects the device.
+
+Terminal size is not negotiated on every resize, because the device keeps its own
+console size and changing it under a running full-screen program breaks it. While
+the tab holds the lease, `match size` sends `stty rows R cols C` as an explicit
+action.
 
 ### Listing and stopping sessions
 
@@ -241,6 +325,80 @@ Stable codes: `bad_request`, `unknown_command`, `unauthorized`, `write_error`,
   outside the runtime directory / off loopback are rejected.
 - The Windows loopback TCP endpoint requires the per-session token.
 - If a session log can contain secrets, restrict the log directory.
+
+## Machine-readable interfaces
+
+Shells, agents and scripts should use these instead of parsing human output or
+startup logs. Everything here is additive: new fields and new capability names
+may appear, so a consumer ignores what it does not know.
+
+### `ttypal version --json`
+
+```json
+{
+  "version": "0.10.0",
+  "protocol": 4,
+  "go": "go1.22.12",
+  "capabilities": ["ls-json", "web", "web-ready-fd", "web-url"]
+}
+```
+
+`capabilities` names the interfaces this build provides; check for the one you
+need before using it. An older binary simply omits it.
+
+| Capability | Interface |
+|---|---|
+| `ls-json` | `ttypal ls --json` |
+| `web` | `ttypal client` / `ttypal attach` `--web` |
+| `web-ready-fd` | `--web-ready-fd N` |
+| `web-url` | `ttypal web-url` |
+| `web-write` | `--web-write` (keyboard input plus the single-writer lease) |
+
+### `ttypal ls --json`
+
+An array of session objects with `session`, `port`, `baud`, `pid`, `started`,
+`socket`, `log`, `share`, `web`, `rx_seq` and `live`. `web` is the console root
+without its token, so the output stays safe to log; use `web-url` for an address
+that opens.
+
+### `ttypal web-url -S <session>`
+
+Prints the console URL including its token:
+
+```bash
+$ ttypal web-url -S board
+http://127.0.0.1:7681/?token=4f2c...
+```
+
+`--json` splits the two, which is what a desktop shell wants:
+
+```json
+{"session": "board", "url": "http://127.0.0.1:7681/", "token": "4f2c..."}
+```
+
+`--no-token` prints or emits the bare URL. With no `-S`, exactly one live
+session must exist. The command fails when the session does not answer or was
+started without `--web`. A session started with `--no-api` has no discovery
+file, so it cannot be looked up this way; read the address from the startup line
+instead.
+
+### `--web-ready-fd N`
+
+One newline-terminated JSON object on the inherited descriptor (3 or higher):
+
+```json
+{"url": "http://127.0.0.1:51234/", "token": "4f2c..."}
+```
+
+Standard streams are refused. A detached `--headless` child cannot inherit the
+descriptor; the parent reports the same address as `web=` instead.
+
+### Discovery file
+
+While a console runs, the session file
+(`$XDG_RUNTIME_DIR/ttypal-<session>.session`, mode 0600) records `web` and
+`web_token`. Readers reject a file whose `web` address is not loopback. Treat the
+file as a secret: the token grants read access to the serial console.
 
 ## Pairing
 
@@ -516,6 +674,20 @@ go run ./cmd/serialprobe --port COM5 --duration 15s --idle-timeout 2s \
 - `busy`: another client holds that endpoint's single client slot.
 - `not_allowed`: the relay credential has no consume scope for that endpoint.
 - `duplicate`: another bridge already owns that `(platform, endpoint)`.
+
+### The browser console asks for a token
+
+The token is printed once, in the `web console ready` line at startup (and as
+`web=` for a headless session). It is not stored anywhere else. Restart the
+session with `--web-token <value>` if the line scrolled away.
+
+### The browser console is blank
+
+- `--web 0.0.0.0:...` is required for another machine; a bare port is loopback.
+- The page reconnects by itself after a dropped socket. A `session ended` banner
+  means the session exited, not that the network is down.
+- Nothing renders until the port opens; a busy or missing port shows an empty
+  terminal and an error in the session log.
 
 ### Binary output corrupts the terminal
 

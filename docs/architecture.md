@@ -32,7 +32,8 @@ internal/
 ├── ringbuf/           bounded RX history ring with sequence numbers
 ├── serial/            port discovery, auto selection, open/config
 ├── session/           local session hub: fan-out, replay, log, gap markers
-└── version/           link-time version string
+├── version/           link-time version string
+└── web/               browser console (HTTP + WebSocket, embedded xterm.js)
 ```
 
 ## Session model
@@ -183,6 +184,47 @@ editable and only their title says that they do not apply to the current mode;
 only the bridge detail fields are disabled, and their checkbox always stays
 enabled. SIGTERM/SIGHUP/SIGINT are turned into a clean `Application.Stop` so
 kills from outside still restore the screen.
+
+## Browser console
+
+`internal/web` serves an xterm.js page from the process that owns the port. It keeps no serial state of its own: `web.Source` is the slice of the
+client backend the gateway needs (`Stats`, `PortName`, `SubscribeFrom`,
+`Unsubscribe`, `ShareMode`, `BridgeStatus`), so the gateway is just another
+subscriber beside the raw console, `tail` and the bridge publisher.
+
+Routes:
+
+| Route | Purpose |
+|---|---|
+| `GET /`, `/app.js`, `/vendor/*` | embedded page and the vendored xterm.js bundle |
+| `GET /api/status` | the same counters as the control API |
+| `GET /ws?from_seq=N` | upgrade, subscribe from N, follow live data |
+
+Each binary WebSocket frame is an 8-byte big-endian sequence number followed by
+at most 32 KiB of RX bytes. The browser derives the next `from_seq` from the
+last frame it rendered, so a reload resumes exactly; a jump in the sequence is
+the only gap signal required, and it renders the same `[ttypal] gap` marker the
+console log writes. `hello`, `state` and `end` are JSON text frames.
+
+Authentication is one random token per gateway, accepted in the query once and
+then kept in an HttpOnly cookie named after the bound port, so two sessions on
+one host do not overwrite each other's cookie. A request whose `Host` header is
+not the listener and a browser socket whose `Origin` is not the page are both
+rejected, which is what keeps a hostile page from reaching a console through
+DNS rebinding or a same-origin `fetch`.
+
+Typing is opt-in: `--web-write` sets `Options.Write`, and the gateway then hands
+one connection at a time a keyboard lease. Without it, keyboard frames are
+refused with `read_only` instead of being dropped, so a stale page cannot believe
+it typed into a board. The lease is per WebSocket connection, released on
+disconnect and handed to the oldest waiter, which makes a reload transparent.
+The terminal size is never changed automatically; `match size` sends an explicit
+`stty rows/cols`.
+
+The page is a single HTML file plus `app.js`, both embedded with `embed.FS`.
+xterm.js 5.5.0 and `addon-fit` 0.10.0 are vendored under
+`internal/web/assets/vendor/` (MIT, licence alongside), so the build has no
+Node.js or bundler step and the page works offline.
 
 ## Headless sessions
 

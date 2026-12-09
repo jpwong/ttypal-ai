@@ -309,6 +309,23 @@ the window, set the board's tty once: `stty rows 30 cols 100`.
 For bridge/share toggles use `ttypal ctl -S <session> ...`; there is no in-console
 toolbar.
 
+## Browser console (human-driven sessions)
+
+`--web 127.0.0.1:7681` (or `--web 0` for a free port) adds a **read-only**
+xterm.js page to the same process. Use it when a human wants to watch a session
+from a browser; keep using `send` for anything that needs to type. The startup
+line prints the URL including its token, a headless session prints the same URL
+as `web=`, and `ttypal attach ... --web ...` serves a remote endpoint.
+
+Rules:
+
+- Treat the URL as a secret: whoever holds the token can read the console, and a
+  serial console is often a root shell. Do not paste it into a shared channel.
+- A bare port binds loopback. Only write out `0.0.0.0:<port>` when the user
+  explicitly wants another machine to reach it.
+- A `[ttypal] gap: lost N bytes` line in the page means the ring or the tab fell
+  behind. Re-read with `ttypal tail` before trusting the missing section.
+
 ## Error handling
 
 - `ttypal send --wait` / `expect_send_wait`: exit 1 on timeout, partial output on

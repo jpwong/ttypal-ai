@@ -35,6 +35,7 @@ The test packages mirror the code:
 - `internal/launcher` — persisted launcher settings and argv builder
 - `internal/sessions` — session discovery, liveness probing and stop
 - `internal/bridge` / `internal/relay` / `internal/remote` / `internal/link` — remote path
+- `internal/web` — read-only browser console (HTTP + WebSocket, embedded xterm.js)
 
 ## Release workflow
 
@@ -82,6 +83,7 @@ implementation only.
 - [docs/test-cases.md](docs/test-cases.md) — automated test inventory
 - [docs/manual-test-cases.md](docs/manual-test-cases.md) — hardware regression cases
 - [.agents/skills/ttypal/SKILL.md](.agents/skills/ttypal/SKILL.md) — AI skill definition
+- [docs/plan-web-desktop.md](docs/plan-web-desktop.md) — web console and desktop shell milestones
 
 ## Current version
 

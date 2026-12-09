@@ -14,6 +14,8 @@ device over TLS.
 - Bounded RX history ring with gap markers
 - Rotating console log with per-line timestamps
 - JSON control API (Unix socket; loopback TCP with a per-session token on Windows)
+- Browser console (`--web`): xterm.js view of a live session, read-only unless
+  `--web-write` adds a keyboard; token-protected and loopback-only by default
 - Session discovery for `send` / `tail` / `status` / `ctl`
 - Remote serial: `relay` (server), `bridge` (tester PC), `attach` (developer PC),
   platform/endpoint ids and pairing invites
@@ -124,6 +126,38 @@ ttypal stop   -S _dev_ttyUSB0
 Commands: `send`, `send_wait`, `expect_send`, `expect_send_wait`, `probe`,
 `status`, `bridge on|off|status`, `share rw|ro`, `log`. Requests and responses
 are documented in [docs/manual.md](docs/manual.md#control-api).
+
+## Browser console
+
+`--web` serves a console for the session it belongs to; it is read-only unless
+`--web-write` adds a keyboard. The page is
+embedded in the binary and renders with xterm.js; the gateway reads the same
+session hub as the raw console instead of scraping the log, so it replays
+history from the ring and reconnects from an exact RX sequence number.
+
+```bash
+ttypal client --port /dev/ttyUSB0 --baud 115200 --web 127.0.0.1:7681
+# web console ready url=http://127.0.0.1:7681/?token=...
+```
+
+- A bare port (`--web 7681`) binds loopback; writing out `0.0.0.0:7681` is the
+  only way to listen on every interface.
+- `--web 0` picks a free port; `--web-ready-fd 3` writes
+  `{"url":...,"token":...}` to an inherited descriptor for desktop shells.
+- Every request needs the token from the startup line. It is accepted once in
+  the URL, then kept in an HttpOnly, SameSite=Strict cookie. Host and Origin
+  are validated, so a foreign page cannot open the socket.
+- `--headless` prints the same URL as a `web=` line; `ttypal attach --web ...`
+  gives a browser console to a remote endpoint.
+- `ttypal web-url -S <session>` prints the address of a console that is already
+  running, so a shell or script never has to parse the startup log.
+- Lost bytes during replay or a slow tab appear as a `[ttypal] gap` marker, the
+  same way the console log reports them.
+
+Typing is opt-in: `--web-write` adds a keyboard, and only one browser tab can
+type at a time (the others show `OTHER TAB WRITES` and a `take over` button).
+Without the flag the server refuses keyboard frames, so an accidental click
+cannot disturb a board. See [docs/manual.md](docs/manual.md#browser-console).
 
 ## Remote serial
 
