@@ -23,6 +23,11 @@ zero.bin
 tx_result.bin
 payload.bin
 
+# local Go workspaces: a workspace's go line must be at least the newest
+# module's, so committing one forces that toolchain on the whole repository
+go.work
+go.work.sum
+
 # editor / OS
 .idea/
 .vscode/
