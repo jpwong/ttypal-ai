@@ -15,12 +15,15 @@ device over TLS.
 - Rotating console log with per-line timestamps
 - JSON control API (Unix socket; loopback TCP with a per-session token on Windows)
 - Browser console (`--web`): xterm.js view of a live session, read-only unless
-  `--web-write` adds a keyboard; token-protected and loopback-only by default
+  `--web-write` adds a keyboard; token-protected and loopback-only by default.
+  `ttypal web` serves a directory that links to every live console.
 - Session discovery for `send` / `tail` / `status` / `ctl`
 - Remote serial: `relay` (server), `bridge` (tester PC), `attach` (developer PC),
   platform/endpoint ids and pairing invites
 - Mouse-driven launcher (`ttypal-launcher`) with a pairing page, profile
   dropdowns, mode help, a live session list and a copyable command preview
+- Desktop shell prototype (`desktop/`, Wails v3): session list, start/stop and
+  native console windows, released with the matching core binary
 - AI agent skill for serial debugging
 
 ## Install
@@ -151,6 +154,9 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --web 127.0.0.1:7681
   gives a browser console to a remote endpoint.
 - `ttypal web-url -S <session>` prints the address of a console that is already
   running, so a shell or script never has to parse the startup log.
+- `ttypal web --listen 127.0.0.1:7680` serves a directory of every live session
+  and links each row to that session's own console, so there is no need to
+  collect ports and tokens by hand.
 - Lost bytes during replay or a slow tab appear as a `[ttypal] gap` marker, the
   same way the console log reports them.
 
@@ -158,6 +164,25 @@ Typing is opt-in: `--web-write` adds a keyboard, and only one browser tab can
 type at a time (the others show `OTHER TAB WRITES` and a `take over` button).
 Without the flag the server refuses keyboard frames, so an accidental click
 cannot disturb a board. See [docs/manual.md](docs/manual.md#browser-console).
+
+## Desktop shell (prototype)
+
+`desktop/` is a Wails v3 shell around the same binary contract: it lists live
+sessions, starts and stops them, and opens each console in a native remote-URL
+window. It imports nothing from the core; it executes the `ttypal` binary that
+sits next to it (or `TTYPAL_BIN`) and checks `version --json` capabilities at
+startup.
+
+```bash
+make -C desktop dev     # local: purego + GTK3, no dev headers
+make -C desktop build   # release: GTK4 + WebKitGTK 6.0
+./desktop/build/bin/ttypal-desktop
+```
+
+The prototype is Linux-first. Closing the list window quits the shell; sessions
+it started are kept or stopped through an explicit dialog. Packaging, signing,
+self-update and tray residency are not implemented yet. Details:
+[desktop/README.md](desktop/README.md).
 
 ## Remote serial
 

@@ -326,6 +326,10 @@ Rules:
 - A `[ttypal] gap: lost N bytes` line in the page means the ring or the tab fell
   behind. Re-read with `ttypal tail` before trusting the missing section.
 
+When several sessions have consoles, `ttypal web --listen 127.0.0.1:7680` serves
+a directory that links to each one. Its token is a master key over every console
+it lists, and its rows are rebuilt from `ttypal ls` data on each page load.
+
 ## Error handling
 
 - `ttypal send --wait` / `expect_send_wait`: exit 1 on timeout, partial output on

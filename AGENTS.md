@@ -61,6 +61,13 @@ Conventional Commits: `type(scope): subject`
 - **scope**: serial, config, socket, cli, logging, session, api, console,
   launcher, remote, relay, bridge, docs
 
+### Desktop shell
+
+`desktop/` is a separate Go 1.26 module pinned to Wails v3.1.0. The root
+`go test ./...` does not include it; run `make -C desktop test` (purego) or the
+cgo GTK4 build with `make -C desktop build`. See
+[desktop/README.md](desktop/README.md).
+
 ### Documentation maintenance
 
 Every feature change includes a documentation scan:
@@ -83,6 +90,7 @@ implementation only.
 - [docs/test-cases.md](docs/test-cases.md) — automated test inventory
 - [docs/manual-test-cases.md](docs/manual-test-cases.md) — hardware regression cases
 - [.agents/skills/ttypal/SKILL.md](.agents/skills/ttypal/SKILL.md) — AI skill definition
+- [desktop/README.md](desktop/README.md) — desktop shell prototype (Wails v3, bundled core, tests)
 - [docs/plan-web-desktop.md](docs/plan-web-desktop.md) — web console and desktop shell milestones
 
 ## Current version

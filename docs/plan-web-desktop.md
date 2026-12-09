@@ -1,12 +1,12 @@
 # 网页控制台与桌面壳开发计划
 
-状态：M1 已完成，本文件规划后续里程碑。日期基线 2026-12-09。
+状态：M0–M3 已完成，M4 原型已完成（打包/更新待做）。日期基线 2026-12-09。
 
 ## 目标
 
 1. 浏览器能**读写**一块板子的串口，而不只是看。
 2. 用户不用记端口和 token，点一下就能打开某个会话的控制台。
-3. 提供桌面壳（Wails v3），带托盘、会话列表和原生能力。
+3. 提供桌面壳（Wails v3），带会话列表和原生能力；托盘常驻按 2026-12-09 决定暂缓（关窗即退出）。
 4. 核心 `ttypal` 保持 Go 1.22、纯 Go、可交叉编译；桌面壳是独立 module（Go 1.26）。
 
 ## 已完成（基线）
@@ -21,7 +21,9 @@
 | 契约：`ls --json`、`version --json` + capabilities | ✅ |
 | 文档与自动化用例 | ✅ |
 | 可写控制台、单写者租约、尺寸按钮（M2） | ✅ |
-| 实机验证 W01–W18 | ⬜ 待有板子时执行 |
+| `ttypal web` 会话目录页（M3） | ✅ |
+| 桌面壳原型（M4：列表/启动/终端/退出/捆绑） | ✅ |
+| 实机验证 | ✅ W01–W09、W11、W12、W15–W29；◐ W30（单板，只验证目录 + 一个控制台）；⏭ W10/W13/W14 |
 
 ## M0：Wails v3 可行性验证（✅ 2026-12-09，可与 M2 并行）
 
@@ -178,7 +180,7 @@ MStar USB Debug Tool。会话 `rk3588` 以 `--headless --web 127.0.0.1:7681` 启
 - 只读模式下服务端主动拒绝键盘帧，而不是靠前端隐藏输入。
 - `match size` 才发送 `stty`，窗口 resize 不会自动改动板子 tty。
 
-## M3：会话入口（2–3 天，可选）
+## M3：会话入口（✅ 2026-12-09）
 
 问题：只读 M2 后，用户仍需知道每个会话的端口和 token。
 
@@ -193,30 +195,75 @@ MStar USB Debug Tool。会话 `rk3588` 以 `--headless --web 127.0.0.1:7681` 启
 
 **验收**：一个地址打开后能看到所有 live 会话并逐个进入；目录页本身未授权时拒绝。
 
-## M4：桌面壳（1–2 周）
+### 结果（2026-12-09）
+
+完成内容：
+
+| 项 | 结果 |
+|---|---|
+| 命令 | `ttypal web [--listen 127.0.0.1:7680] [--token ...]`；空地址或 `on` 取 7680 |
+| 列表来源 | `sessions.List`，只显示 live；每行带 name/port/baud/rx/started |
+| 控制台链接 | 读 discovery 文件的 `web` + `web_token`，直接跳到会话自己的端口；目录不代理任何串口流量 |
+| 模式标签 | 请求各控制台的 `/api/status`；`read_only` 决定 `WRITE`/`READ-ONLY`，无响应标 `unreachable` |
+| 无控制台会话 | 仍列出，提示 `start it with --web` |
+| 认证 | 抽出的 `gate`（token、按端口命名的 cookie、Host 白名单、Origin 校验）与单会话控制台共用 |
+| capability | 新增 `web-dir` |
+| 页面 | 服务端渲染，无 JavaScript；`Cache-Control: no-store`，刷新按钮重新取列表 |
+
+安全边界：目录 token 是“总钥匙”，能打开页面的人就能打开每行列出的控制台；
+HTTP 响应带 `Referrer-Policy: no-referrer`，跳转时不会把目录地址带到控制台。
+`ls --json` 仍然不含 token（W17 契约未变）。
+
+验证：`go test ./...` 通过（目录认证/列表/转义/错误/模式标签、探针、真实 API
+发现）；本地假会话端到端确认链接、端口、baud、rx 与 `WRITE` 标签。
+
+### 实机结果（2026-12-09）
+
+环境：RK3588 Buildroot（Linux 6.12.69 aarch64），`/dev/ttyUSB3` @ 1500000，
+headless 会话 + `ttypal web --listen 127.0.0.1:7680`，浏览器为 headless
+Chromium（agent-browser）。远端会话 `tester-01_ps25` 作为“无控制台”对照。
+
+| 用例 | 结果 | 说明 |
+|---|---|---|
+| W26 目录页 | ✅ | 目录列出 `hw-rw`（/dev/ttyUSB3、1500000、rx、WRITE）和无控制台的远端会话；点 `open console` 直接进入真实控制台。单板无法同时开两个控制台，多控制台行由单测/假会话覆盖 |
+| W27 模式标签 | ✅ | 同一块板以 `--web-write` 启动显示 `WRITE`；重启为不带写入的 `hw-ro` 后显示 `READ-ONLY` |
+| W28 目录鉴权 | ✅ | 无 token 401、错 token 401、伪造 Host 403 |
+| W29 无控制台会话 | ✅ | `tester-01_ps25` 行显示 `no console` 与 `start it with --web` |
+| W30 cookie 共存 | ✅ | 浏览器中同时存在 `ttypal_web_7680`、`ttypal_web_7681`，均 HttpOnly、SameSite=Strict，互不覆盖；双控制台场景由单测覆盖 |
+| M2 回归 W19–W25 | ✅ | 浏览器输入 `echo` 到达板子；只读页输入 0 字节到达板子；第二标签页 `OTHER TAB WRITES`、接管后原标签降级；`match size` 后板子 `stty size` 为 `32 159`；刷新自动拿回租约；`top` 与 `q` 正常 |
+
+未发现问题。测试后已停止临时会话和目录进程，原有 `tester-01_ps25` 未受影响。
+
+决策（原待决策 3）：目录页**独立成命令**，桌面壳仍按 M4 自己实现列表；
+命令只依赖 `ls` 的发现数据，不依赖壳。
+
+## M4：桌面壳（🚧 原型已完成 2026-12-09）
 
 ### 结构与边界
 
 ```text
 desktop/              独立 module, go 1.26, module .../ttypal-ai/desktop
-  main.go             application.New + 托盘 + 列表窗口
-  internal/session/   exec ttypal、解析 ls --json、能力探测
-  internal/ui/        列表窗口逻辑（Wails 绑定只在这里用）
-  frontend/           列表窗口页面（Wails 自带资源）
-  build/              windows/linux 打包
+  main.go             application.New、列表窗口、--open
+  core.go             exec ttypal、能力探测、ls/start/stop/web-url
+  manager.go          会话归属、终端窗口、退出流程、JS service
+  frontend/           列表窗口页面（嵌入的 HTML/CSS/JS）
+  Makefile            捆绑构建（core + shell 同一目录）
 ```
 
-- **零 import 核心**：只走 `version --json`、`ls --json`、`web-url`、`--web-ready-fd`。
-- 终端窗口是**远程 URL 窗口**（`http://127.0.0.1:<port>/?token=...`），不用绑定；列表窗口用 Wails 资源，可以自由用绑定。
-- 启动时探测能力：缺 `web` / `web-url` / `web-ready-fd` 就提示版本过低。
+- **零 import 核心**：只走 `version --json`、`ls --json`、`web-url`，以及
+  `client --headless --web 0` 启动行的 `web=` 地址。
+- 终端窗口是**远程 URL 窗口**（`http://127.0.0.1:<port>/?token=...`），不用绑定；列表窗口用 Wails 资源，通过 `Call.ByName` 调用 service。
+- 启动时探测能力：缺 `ls-json` / `web` / `web-url` 就提示版本过低，窗口仍会打开。
+- 内核查找顺序：`TTYPAL_BIN` → 壳旁边的 `ttypal`（捆绑发布）→ `PATH`。
 
 ### 功能
 
-1. 会话列表：`ttypal ls --json`，2 秒轮询；打开 / 停止 / 看日志。
-2. 启动新会话：选端口、波特率，`--headless --web 0 --web-ready-fd 3`，读 ready 行。
-3. 托盘：显示会话数、快速打开最近一个、退出时询问“保留后台会话还是全部停止”。
-4. 原生动作（仅绑定）：导入 `ttypal://pair/...`（文件/剪贴板）、在浏览器中打开、开机自启。
-5. 自更新：`app.Updater` + GitHub Releases；壳与内核二进制同包发布，避免版本漂移。
+1. 会话列表：`ttypal ls --json`，2 秒轮询；打开 / 停止（日志查看留待后续）。
+2. 启动新会话：端口、波特率，`--headless --web 127.0.0.1:0`，解析启动行；默认只读，勾选后才传 `--web-write`。
+3. 托盘：**原型不做**（已决定关窗即退出，不做常驻）；后续若需要常驻再议。
+4. 原生动作（配对导入、在浏览器打开、开机自启）：后续。
+5. 自更新：后续；本次先做“壳与内核同目录捆绑”并保留能力探测。
+6. 关闭列表窗口即退出；本壳启动的会话仍存活时，弹窗选择保留/停止/取消。
 
 ### 打包
 
@@ -227,30 +274,51 @@ desktop/              独立 module, go 1.26, module .../ttypal-ai/desktop
 
 ### 验收
 
-- 关窗口后台会话继续跑；重开能看到并重新进入。
+- 关闭列表窗口即退出；本壳启动的会话仍存活时，询问保留还是停止。
+- 关闭终端窗口只关视图，会话继续跑。
 - 壳启动时若 `ttypal` 不存在或过旧，给出可操作的提示。
-- 更新后 `ttypal` 与壳版本一致。
-- CI：核心 job（Go 1.22）与壳 job（Windows runner + Linux cgo）互不阻塞。
+- 更新后 `ttypal` 与壳版本一致（打包阶段）。
+- CI：核心 job（Go 1.22）与壳 job（Linux cgo）互不阻塞。
+
+### 原型结果（2026-12-09）
+
+已实现：
+
+- `desktop/` 独立 module，Wails **v3.1.0**，Go 1.26；核心仍是 Go 1.22 的纯 Go 二进制。
+- 列表窗口：嵌入前端、2 秒轮询、启动/停止/打开控制台、能力与版本状态。
+- 启动：`--headless --web 127.0.0.1:0`，解析 `web=` 行；默认只读，`allow typing` 才传 `--web-write`。
+- 终端窗口：远程 URL 窗口，令牌来自 `ttypal web-url`，非 loopback 地址拒绝。
+- 退出：关列表窗口即退出；本壳启动的会话弹窗选择保留/停止/取消；终端窗口关闭不影响会话。
+- 捆绑：`make -C desktop dev|build` 把 `ttypal` 和 `ttypal-desktop` 放进同一 `build/bin/`，壳优先用同目录内核。
+- `--open <session>` 可直接打开某个控制台（便于桌面集成和验证）。
+
+验证：
+
+- `make -C desktop test`（purego 标签）通过；`TestLiveSession` 在 RK3588 `/dev/ttyUSB3` @ 1500000 上完成真实 start / list / web-url / stop。
+- 原生窗口在 Hyprland（GTK3 purego）下验证：列表显示真实会话、轮询 rx、远程 URL 控制台窗口收到板子输出、关闭列表后进程退出。
+- 前端在 Chromium 中用 stub runtime 验证排版、表单和 2 秒刷新；Wails 原生窗口里 `Status`/`List` 绑定正常。
+- GTK4 purego 可编译；**cgo GTK4 发布构建已在 Ubuntu 24.04 容器验证通过**（GTK 4.14.5、WebKitGTK 2.52.6、Go 1.27.5、Wails v3.1.0，产物 17 MB）。本机仍缺 `webkitgtk-6.0` 开发包，日常用 purego 构建即可。
+- 未做：AppImage/deb/NSIS、自更新、托盘常驻、日志查看、配对导入。
 
 ## 顺序与依赖
 
 ```text
-M1.1 实机回归 ──► M2 交互 ──► M3 目录页（可选）
+M1.1 实机回归 ──► M2 交互 ──► M3 目录页 ✅
                       │
-M0 Wails 验证 ────────┴──────► M4 桌面壳
+M0 Wails 验证 ────────┴──────► M4 桌面壳（原型 ✅，打包待做）
 ```
 
 - M2 独立于 M4，可并行。
 - M4 的列表功能只依赖 M1 的契约，不依赖 M2；但**终端窗口是否可写**取决于 M2。
-- M3 若不做，M4 自己实现列表，功能不受影响。
+- M3 已完成但可选使用；M4 仍自己实现列表，两者不互相依赖。
 
 ## 风险
 
 | 风险 | 影响 | 应对 |
 |---|---|---|
-| Wails v3 仅发布 6 周，API 可能变 | 返工 | 锁 **v3.1.0**（M0 已验证）；壳的业务逻辑与 Wails API 隔离在 `internal/ui` |
+| Wails v3 仅发布 6 周，API 可能变 | 返工 | 锁 **v3.1.0**（M0 已验证）；壳的业务逻辑集中在 `desktop/manager.go` |
 | Linux 需要 GTK4/WebKitGTK 6.0 | 老发行版跑不了 | 目标基线定为 Ubuntu 24.04+；老系统走 AppImage；M0 出结论表 |
-| 误触输入打断板子 | 数据损坏 | 默认只读；单写者租约；头部常显写状态；`--web-rw` 显式开启 |
+| 误触输入打断板子 | 数据损坏 | 默认只读；单写者租约；头部常显写状态；`--web-write` 显式开启 |
 | 贪心自动 resize | 打断全屏程序 | 只提供按钮，不自动发送 |
 | 壳与内核版本漂移 | 命令/参数不兼容 | 同包发布 + 启动能力探测 |
 | 更新时替换正在运行的二进制 | 更新失败 | 用 Wails v3 updater（Windows rename-aside + `.old` 清理） |
@@ -260,9 +328,10 @@ M0 Wails 验证 ────────┴──────► M4 桌面壳
 
 1. ~~写模式默认值~~：已定 `--web-write` 默认关（M2 已实现）。
 2. ~~租约模型~~：已定单写者 + 显式接管，断开自动移交（M2 已实现）。
-3. **M3 是否做**：目录页独立成命令，还是交给桌面壳？
-4. **壳是否捆绑 `ttypal` 二进制**：捆绑（推荐，避免版本漂移）还是要求用户自己安装？
+3. ~~M3 是否做~~：已定独立成 `ttypal web` 命令（M3 已实现）；桌面壳仍自己实现列表。
+4. ~~壳是否捆绑 `ttypal` 二进制~~：已定**捆绑同包发布**（M4 原型已实现同目录查找）。
 5. ~~Linux 基线~~：已定 **Ubuntu 24.04+**（M0 验证：24.04 仓库自带 WebKitGTK 6.0）。老系统走 AppImage。
+6. **托盘是否还要**：已定原型**关窗即退出、不做托盘常驻**；若后续需要后台常驻，再单独加托盘并重新定义关闭行为。
 
 ## 工作量汇总（单人）
 

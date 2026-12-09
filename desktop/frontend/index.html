@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ttypal desktop</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/wails/runtime.js" type="module"></script>
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="dot" id="dot"></span>
+    <h1>ttypal</h1>
+    <span class="sub" id="core">checking core…</span>
+  </div>
+  <div class="actions">
+    <span class="poll" id="poll">auto-refresh 2s</span>
+    <button class="tool" id="refresh" type="button">refresh</button>
+  </div>
+</header>
+
+<main>
+  <section id="banner" class="banner" hidden></section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>new session</h2>
+      <span class="hint">headless · browser console on a free port</span>
+    </div>
+    <form id="start-form" autocomplete="off">
+      <label>port
+        <input id="port" name="port" placeholder="/dev/ttyUSB3" spellcheck="false" required>
+      </label>
+      <label>baud
+        <input id="baud" name="baud" type="number" min="1" value="1500000" required>
+      </label>
+      <label>session
+        <input id="session" name="session" placeholder="auto" spellcheck="false">
+      </label>
+      <label class="check" title="Without this the console is read-only">
+        <input id="write" type="checkbox">
+        allow typing
+      </label>
+      <label class="check">
+        <input id="open-after" type="checkbox" checked>
+        open console
+      </label>
+      <button class="primary" id="start" type="submit">start</button>
+    </form>
+    <p class="form-msg" id="form-msg" hidden></p>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>sessions</h2>
+      <span class="hint" id="count">0 live</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>session</th><th>port</th><th>baud</th><th>rx</th>
+            <th>console</th><th>started</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p class="empty" id="empty" hidden>No live ttypal sessions.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Closing this window quits ttypal desktop. Sessions it started keep running
+  unless you choose to stop them.
+</footer>
+</body>
+</html>

@@ -248,6 +248,21 @@ bridge/relay 配置。
 | `TestLeaseIsExclusive` | 写租约互斥：等待者输入被丢弃，`takeover` 后原持有者立即失效 |
 | `TestLeaseHandsOverOnDisconnect` | 持有者断开后租约自动移交给等待者（刷新不降级为只读） |
 | `TestTakeoverIgnoredWhenReadOnly` | 只读模式下 `takeover` 不产生租约 |
+| `TestDirectoryRequiresTokenAndSetsCookie` | 目录页无/错 token 401；正确 token 303 并设置 HttpOnly、SameSite=Strict、按端口命名的 cookie |
+| `TestDirectoryListsConsoles` | 列出 live 会话、`WRITE`/`READ-ONLY`/`unreachable`/`no console` 标签、console 链接带各自 token、无缓存、带 CSP |
+| `TestDirectoryRejectsForeignHost` | 目录页同样校验 `Host`，跨源 Host 403 |
+| `TestDirectoryMethodsAndPaths` | 只服务 `/`；未知路径 404，POST 405 |
+| `TestDirectoryReportsListError` | 发现列表失败时 500 且页面显示错误 |
+| `TestDirectoryEmpty` | 无会话时显示空状态提示 |
+| `TestConsoleURLEdgeCases` | 链接拼接保留已有 query、兼容有无尾斜杠、空 token |
+| `TestGateCookiesArePerPort` | 目录与各控制台的 cookie 名按端口区分，同一浏览器互不覆盖 |
+
+## internal/app（浏览器目录）
+
+| 用例 | 说明 |
+|---|---|
+| `TestProbeConsole` | `/api/status` 的 `read_only` 决定 WRITE/READ-ONLY；错 token、端口关闭、非法 URL 都判为不可达 |
+| `TestListConsoleSessions` | 从真实发现文件生成目录行，带 web/token，并只保留 live 会话 |
 
 ## internal/launchui
 
@@ -279,3 +294,25 @@ bridge/relay 配置。
 | `TestScrollBarClickMovesFocus` | 点击/拖动滚动条移动表单焦点 |
 | `TestEmptyTokensDoNotOverrideEnvironment` | 空 token 不覆盖已有环境变量 |
 | `TestCommandWorksForIncompleteForm` | 表单未完成时仍能生成预览命令 |
+
+## desktop（独立 module）
+
+桌面壳原型：Wails v3 列表窗口 + 远程 URL 控制台窗口。在 `desktop/` 下用 purego 标签运行：
+
+```bash
+CGO_ENABLED=0 go test -tags purego,gtk3 ./...
+```
+
+| 用例 | 说明 |
+|---|---|
+| `TestParseStartOutput` | 解析 headless 启动行的 session/pid/port/log 和独立 `web=` 行 |
+| `TestProbeCore` | 通过 `TTYPAL_BIN` 找到内核，读取版本、协议和能力 |
+| `TestProbeCoreRejectsOldBinary` | 缺少 `web-url` 的旧内核被拒绝并给出原因 |
+| `TestCoreListStartStopAndConsoleURL` | `ls --json` 解析、start 参数（`--headless --web 0 --web-write`）、`web-url`、stop |
+| `TestCoreStartReadOnlySkipsWebWrite` | 只读启动不传 `--web-write` |
+| `TestCoreStartRejectsWriteWithoutCapability` | 内核没有 `web-write` 时拒绝可写启动 |
+| `TestConsoleURLRejectsRemoteAddress` | `web-url` 返回非 loopback 地址时拒绝开窗 |
+| `TestIsLoopbackHost` | localhost/127.0.0.1/::1 判定 |
+| `TestManagerTracksOwnedSessions` | 只列出 live；启动后标记 owned；停止后从 owned 移除；`ownedLive` 取交集 |
+| `TestManagerWithoutCore` | 找不到内核时 status/list/start 都返回可读错误，窗口不崩 |
+| `TestLiveSession`（`integration` tag） | 真串口：真实 start/list/web-url/stop（需 `TTYPAL_TEST_PORT`） |

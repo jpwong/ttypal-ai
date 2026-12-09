@@ -134,7 +134,7 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 | W14 | 多会话 cookie | 同一主机开两个会话，各自 `--web` 不同端口，在同一浏览器分别打开 | 两个页面都正常，互不串 token |
 | W15 | 裸端口绑定 | `--web 7681` | 只监听 127.0.0.1；`ss -ltn` 中不是 0.0.0.0 |
 | W16 | 查询已运行会话 | 另开终端执行 `ttypal web-url -S board` | 输出带 token 的 URL，浏览器打开即可看到同一会话 |
-| W17 | JSON 契约 | `ttypal ls --json` / `ttypal version --json` | `ls` 的 `web` 字段无 token；`version` 的 capabilities 含 `web-url` |
+| W17 | JSON 契约 | `ttypal ls --json` / `ttypal version --json` | `ls` 的 `web` 字段无 token；`version` 的 capabilities 含 `web-url`、`web-dir` |
 | W18 | headless 会话查询 | `--headless --web 0` 启动后执行 `ttypal web-url -S board` | 返回实际端口，URL 可打开 |
 | W19 | 写入 | `--web-write` 启动后在页面输入 `uname -a` 回车 | 板子执行并返回结果 |
 | W20 | 默认只读 | 不带 `--web-write` 时在页面敲键 | 板子无任何输入；服务端主动拒绝键盘帧 |
@@ -143,6 +143,11 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 | W23 | 尺寸 | 持有租约时点 `match size`，随后在板子执行 `stty size` | 返回与浏览器终端一致的行数和列数 |
 | W24 | 刷新移交 | 刷新持有租约的标签页 | 新页面自动重新获得 `WRITE`，不需要点接管 |
 | W25 | 全屏程序 | `--web-write` 下在板子运行 `top`，用方向键和 `q` 操作 | 按键正确，退出后 shell 正常 |
+| W26 | 目录页 | 两个会话分别 `--web` 不同端口，执行 `ttypal web --listen 127.0.0.1:7680`，打开启动行 URL | 列出两个会话，含端口、波特率、rx；`open console` 直达对应页面 |
+| W27 | 目录模式标签 | 一个会话 `--web-write`，另一个不加 | 两行分别显示 `WRITE` 和 `READ-ONLY` |
+| W28 | 目录鉴权 | 不带 token / 错误 token 打开目录；`curl -H 'Host: evil.example' '<目录URL>/'` | 401 表单；403 |
+| W29 | 无控制台会话 | 一个会话不带 `--web`，再打开目录 | 该行显示 `no console` 和 `start it with --web` |
+| W30 | 目录与 console cookie 共存 | 同一浏览器先开目录，再开两个不同端口的控制台 | 三者互不串 token，目录刷新后链接仍可用 |
 
 ## launcher
 
@@ -208,3 +213,26 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 | H03 | 持续接收 | 10 MiB | 如有丢失，日志/API 中 GAP 可见 |
 | H04 | 重新打开 | 拔插 USB | 5 次重试内插回自动恢复；超限后退出并明确报错 |
 | H05 | 心跳 | 空闲 5 分钟 | session 保持可用 |
+
+## 桌面壳（desktop/）
+
+先构建捆绑目录：
+
+```bash
+make -C desktop dev    # 或 make -C desktop build（需要 GTK4/WebKitGTK 6.0 开发包）
+```
+
+`build/bin/` 中同时存在 `ttypal` 和 `ttypal-desktop`。
+
+| # | 测试点 | 操作 | 预期 |
+|---|---|---|---|
+| D01 | 列表与轮询 | 启动壳，另开 `ttypal client ... --headless` | 2 秒内出现会话；rx 随板子输出增长 |
+| D02 | 启动会话 | 填端口/波特率，勾选允许输入，start | 新会话出现，自动打开控制台；可输入 |
+| D03 | 默认只读 | 不勾允许输入启动 | 控制台标题显示 READ-ONLY，键盘输入不到板子 |
+| D04 | 打开已有会话 | 对已有 `--web` 会话点 open | 原生窗口显示控制台和历史；再次点击复用窗口 |
+| D05 | 关闭列表即退出 | 关闭列表窗口（有/没有本壳启动的会话） | 无会话时直接退出；有会话时弹窗保留/停止/取消 |
+| D06 | 关闭终端窗口 | 关闭控制台窗口 | 只关视图，会话仍在列表且板子继续运行 |
+| D07 | 内核缺失/过旧 | `TTYPAL_BIN=/bin/false` 启动；或指向旧版 | 窗口仍打开，横幅显示可操作错误，start 禁用 |
+| D08 | 捆绑优先级 | `build/bin/` 放内核，`PATH` 放另一个版本 | 使用同目录内核；`TTYPAL_BIN` 可覆盖 |
+| D09 | 非 loopback 拒绝 | 手工把 discovery 的 `web` 改成非 loopback | open 失败，不开窗 |
+| D10 | 无控制台会话 | 列表里存在不带 `--web` 的会话 | open 按钮禁用并提示 |

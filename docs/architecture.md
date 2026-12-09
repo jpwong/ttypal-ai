@@ -33,8 +33,11 @@ internal/
 ├── serial/            port discovery, auto selection, open/config
 ├── session/           local session hub: fan-out, replay, log, gap markers
 ├── version/           link-time version string
-└── web/               browser console (HTTP + WebSocket, embedded xterm.js)
+└── web/               browser console and session directory (HTTP + WebSocket, embedded xterm.js)
 ```
+
+`desktop/` is a separate Go module (Wails v3) that execs the core binary; it is
+not part of the packages above and has its own tests and build targets.
 
 ## Session model
 
@@ -225,6 +228,28 @@ The page is a single HTML file plus `app.js`, both embedded with `embed.FS`.
 xterm.js 5.5.0 and `addon-fit` 0.10.0 are vendored under
 `internal/web/assets/vendor/` (MIT, licence alongside), so the build has no
 Node.js or bundler step and the page works offline.
+
+`ttypal web` starts `web.Directory`, a second listener that lists live sessions
+and links to each console's own origin. It holds no serial state and proxies no
+traffic: `DirectoryOptions.List` is supplied by `internal/app`, which reads the
+same discovery records as `ttypal ls` and probes each console's `/api/status` for
+its `read_only` flag. Both listeners share `gate` for the token, the per-port
+cookie, the `Host` allow-list and the `Origin` check.
+
+## Desktop shell
+
+`desktop/` is a separate Go module pinned to Wails v3.1.0. It imports nothing
+from the core: `Core` execs the bundled `ttypal` binary for `version --json`,
+`ls --json`, `client --headless --web 0`, `web-url` and `stop`, and validates
+the capability list before enabling actions. The list window is a normal Wails
+asset-server page; console windows are remote-URL windows, so the console page
+keeps its own origin, WebSocket and cookie.
+
+Session ownership is tracked in `Manager` (which sessions this window started),
+and the quit dialog only stops those. Closing the list window quits the shell;
+closing a console window only drops that view. `make -C desktop dev` builds with
+the purego GTK3 backend for hosts without WebKitGTK 6.0 development headers;
+`make -C desktop build` is the cgo GTK4 release build.
 
 ## Headless sessions
 

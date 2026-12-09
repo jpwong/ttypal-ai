@@ -214,6 +214,9 @@ func TestStatusRequiresToken(t *testing.T) {
 	if got.Share != "rw" {
 		t.Fatalf("share = %q", got.Share)
 	}
+	if !got.ReadOnly {
+		t.Fatal("read-only gateway reports read_only=false")
+	}
 }
 
 func TestPageSetsCookieAndDropsToken(t *testing.T) {
@@ -228,7 +231,7 @@ func TestPageSetsCookieAndDropsToken(t *testing.T) {
 	}
 	var cookie *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == srv.cookie {
+		if c.Name == srv.gate.cookie {
 			cookie = c
 		}
 	}

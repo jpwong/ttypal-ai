@@ -1,0 +1,98 @@
+# ttypal desktop (prototype)
+
+The desktop shell lists the running ttypal sessions, starts and stops them, and
+opens each session's browser console in a native window. It talks to the core
+only through the documented CLI/JSON interfaces, so the core stays pure Go and
+the GTK/WebKit dependency lives here.
+
+This is the M4 prototype. Packaging, signing, self-update and tray residency are
+deliberately out of scope; closing the list window quits the shell.
+
+## Requirements
+
+- Go 1.26+
+- Wails **v3.1.0** (pinned in `go.mod`)
+
+Release build (`make build`):
+
+- GTK 4 and WebKitGTK 6.0 development headers (`gtk4`, `webkitgtk-6.0` on Arch,
+  `libgtk-4-dev` and `libwebkitgtk-6.0-dev` on Ubuntu 24.04)
+- `CGO_ENABLED=1`
+
+The cgo GTK4 build is verified on Ubuntu 24.04 (GTK 4.14, WebKitGTK 2.52,
+Go 1.27, Wails v3.1.0).
+
+Local build (`make dev`) uses Wails' purego backend with GTK3 + WebKit2GTK 4.1
+and needs no cgo or development headers, only the runtime libraries. It is for
+development on older hosts; releases use GTK4.
+
+## Build and run
+
+```bash
+# Bundled layout: build/bin/ttypal + build/bin/ttypal-desktop
+make build        # release: cgo, GTK4/WebKitGTK 6.0
+make dev          # local: purego, GTK3/WebKit2GTK 4.1
+
+./build/bin/ttypal-desktop
+```
+
+The shell finds its core in this order:
+
+1. `TTYPAL_BIN`
+2. `ttypal` next to the shell binary (bundled release)
+3. `ttypal` in `PATH`
+
+The first candidate that answers `version --json` with `ls-json`, `web` and
+`web-url` wins. A missing or too-old core still opens the window, with the
+probing error in the banner instead of a crash.
+
+```bash
+# Use a checkout build while developing the shell
+TTYPAL_BIN=/path/to/ttypal ./build/bin/ttypal-desktop
+
+# Open a console directly (the list window is still shown)
+./build/bin/ttypal-desktop --open board
+```
+
+## Tests
+
+```bash
+make test   # purego tags, no display needed
+```
+
+The opt-in hardware check starts a real session, lists it, asks for its console
+URL and stops it:
+
+```bash
+TTYPAL_BIN=/path/to/ttypal TTYPAL_TEST_PORT=/dev/ttyUSB3 TTYPAL_TEST_BAUD=1500000 \
+  CGO_ENABLED=0 go test -tags purego,gtk3,integration -run TestLiveSession -v .
+```
+
+## Behaviour
+
+- The list refreshes from `ttypal ls --json` every 2 seconds.
+- `start` runs `ttypal client --headless --web 127.0.0.1:0` and reads the
+  `web=` line, so the shell never guesses a port or a token.
+- Consoles are remote-URL Wails windows: the page keeps its own origin,
+  WebSocket and cookie. `open` asks `ttypal web-url` for a tokenized URL and
+  refuses anything that is not loopback.
+- New sessions are read-only unless **allow typing** is checked; that flag maps
+  to `--web-write` and needs a core with the `web-write` capability.
+- Closing the list window quits the shell. If sessions started here are still
+  running, a dialog offers *keep sessions & quit*, *stop sessions & quit* or
+  *cancel*.
+- Closing a console window only closes that view; the session keeps running.
+
+Sessions started before the shell (or by `ttypal` directly) are listed but not
+marked as owned, and the quit dialog does not stop them.
+
+## Layout
+
+```text
+desktop/
+  main.go        application, list window, --open
+  core.go        core discovery, capability probe, CLI calls
+  manager.go     session ownership, windows, quit flow, JS service
+  frontend/      embedded list page (plain HTML/CSS/JS)
+  Makefile       bundled build targets
+```

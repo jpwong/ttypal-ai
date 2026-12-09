@@ -59,6 +59,8 @@ func main() {
 		code = app.RunStop(os.Args[2:], os.Stdout, os.Stderr)
 	case "ctl":
 		code = app.RunCtl(os.Args[2:], os.Stdout, os.Stderr)
+	case "web":
+		code = app.RunWebDirectory(os.Args[2:], os.Stdout, os.Stderr)
 	case "web-url":
 		code = app.RunWebURL(os.Args[2:], os.Stdout, os.Stderr)
 	default:
@@ -85,6 +87,7 @@ Usage:
   ttypal ls [flags]       list every live session (foreground and headless)
   ttypal stop [flags]     stop a running session
   ttypal ctl [flags] ...  control bridge/share on a running session
+  ttypal web [flags]      serve a directory of running sessions' consoles
   ttypal web-url [flags]  print a running session's browser console URL
   ttypal version          print version (--json adds capabilities)
 

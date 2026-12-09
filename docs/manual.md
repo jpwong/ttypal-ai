@@ -15,6 +15,8 @@ ttypal status [flags]   show session and bridge status
 ttypal ls [flags]       list every live session (foreground and headless)
 ttypal stop [flags]     stop a running session
 ttypal ctl [flags] ...  control bridge/share on a running session
+ttypal web [flags]      serve a directory of running sessions' consoles
+ttypal web-url [flags]  print a running session's browser console URL
 ttypal version          print the version
 ```
 
@@ -222,6 +224,37 @@ console size and changing it under a running full-screen program breaks it. Whil
 the tab holds the lease, `match size` sends `stty rows R cols C` as an explicit
 action.
 
+### Session directory
+
+When several sessions run consoles, `ttypal web` serves a directory instead of
+hunting for each port and token:
+
+```bash
+ttypal web --listen 127.0.0.1:7680
+# web directory ready url=http://127.0.0.1:7680/?token=...
+```
+
+The list comes from the same discovery records as `ttypal ls` and only shows
+live sessions. Each "open console" link points at that session's own port and
+carries its token, so the directory proxies nothing: the page, the WebSocket and
+the serial bytes still belong to the process that owns the device.
+
+- A console is labelled `WRITE` or `READ-ONLY` from its `/api/status`, and
+  `unreachable` when it does not answer in time.
+- A session started without `--web` is listed with `start it with --web`.
+- The directory token is a master key: whoever can load the page can open every
+  console it links to. Treat it like the per-session tokens.
+- `--listen` defaults to `127.0.0.1:7680`; a bare port binds loopback and
+  `0.0.0.0:7680` is the explicit all-interface choice. `--token` fixes the secret
+  instead of generating one per run.
+- The list is rebuilt on every page load; the `refresh` link reloads it. It is
+  not a live-updating dashboard.
+
+The page itself uses the same token, cookie, Host and Origin checks as a console,
+with its own cookie name (cookies are scoped per host, so the port is part of the
+name). A directory on 7680 and consoles on 7681+ therefore coexist in one
+browser.
+
 ### Listing and stopping sessions
 
 ```bash
@@ -339,7 +372,7 @@ may appear, so a consumer ignores what it does not know.
   "version": "0.10.0",
   "protocol": 4,
   "go": "go1.22.12",
-  "capabilities": ["ls-json", "web", "web-ready-fd", "web-url"]
+  "capabilities": ["ls-json", "web", "web-ready-fd", "web-url", "web-write", "web-dir"]
 }
 ```
 
@@ -353,6 +386,7 @@ need before using it. An older binary simply omits it.
 | `web-ready-fd` | `--web-ready-fd N` |
 | `web-url` | `ttypal web-url` |
 | `web-write` | `--web-write` (keyboard input plus the single-writer lease) |
+| `web-dir` | `ttypal web` (session directory) |
 
 ### `ttypal ls --json`
 
@@ -688,6 +722,14 @@ session with `--web-token <value>` if the line scrolled away.
   means the session exited, not that the network is down.
 - Nothing renders until the port opens; a busy or missing port shows an empty
   terminal and an error in the session log.
+
+### The directory shows `unreachable` or asks for a token
+
+- `unreachable` means the console's HTTP port did not answer within one second
+  while the control API did. Check `ttypal ls` and `ttypal web-url -S <session>`;
+  if the address is stale, restart the session with `--web`.
+- The directory token is printed once in its `web directory ready` line. Restart
+  with `ttypal web --token <value>` if it scrolled away.
 
 ### Binary output corrupts the terminal
 

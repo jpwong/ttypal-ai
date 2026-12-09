@@ -1,4 +1,5 @@
-// Package web serves a read-only browser console for one running session.
+// Package web serves browser consoles for running sessions: one xterm.js
+// gateway per serial port, and a directory that links to all of them.
 //
 // The gateway is embedded in the process that owns the serial port, so it reads
 // RX bytes straight from the session hub (SubscribeFrom) instead of following
@@ -11,12 +12,15 @@
 // frames instead of dropping them, so a stale page cannot believe it typed into
 // the device. When it is on, one connection at a time holds the keyboard lease;
 // the others are told to wait or to take over.
+//
+// The directory (Directory) proxies no traffic: it lists live sessions and
+// links to each console's own address, so a page keeps talking to the process
+// that owns its serial port.
 package web
 
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"embed"
 	"encoding/binary"
 	"encoding/hex"
@@ -93,13 +97,12 @@ type Server struct {
 	logger *slog.Logger
 	token  string
 
-	ln       net.Listener
-	http     *http.Server
-	addr     string
-	url      string
-	cookie   string
-	allowed  map[string]bool
-	wildcard bool
+	http *http.Server
+	addr string
+	url  string
+	// gate is installed by Start once the port (and thus the cookie name) is
+	// known.
+	gate *gate
 
 	upgrader websocket.Upgrader
 	files    http.Handler
@@ -174,19 +177,16 @@ func (s *Server) Start(addr string) error {
 		_ = ln.Close()
 		return fmt.Errorf("web: listen address %q: %w", s.addr, err)
 	}
-	s.cookie = "ttypal_web_" + port
+	s.gate = newGate(host, port, s.token)
 	displayHost := host
-	switch host {
-	case "", "0.0.0.0", "::":
+	if s.gate.wildcard {
 		displayHost = "127.0.0.1"
-		s.wildcard = true
 	}
 	s.url = "http://" + net.JoinHostPort(displayHost, port) + "/"
-	s.allowed = allowedHosts(host, port)
 	s.upgrader = websocket.Upgrader{
 		ReadBufferSize:  4096,
 		WriteBufferSize: maxPayload,
-		CheckOrigin:     s.checkOrigin,
+		CheckOrigin:     s.gate.checkOrigin,
 	}
 
 	sub, err := fs.Sub(assetsFS, "assets")
@@ -209,7 +209,7 @@ func (s *Server) Start(addr string) error {
 		}
 	}()
 
-	if s.wildcard {
+	if s.gate.wildcard {
 		s.logger.Warn("web gateway listens on every interface; the token is the only protection",
 			"addr", s.addr)
 	}
@@ -240,88 +240,10 @@ func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	// The API and the socket accept the token in place; the page redirects so
 	// the secret leaves the address bar.
-	mux.HandleFunc("/ws", s.auth(s.handleWS, false))
-	mux.HandleFunc("/api/status", s.auth(s.handleStatus, false))
-	mux.HandleFunc("/", s.auth(s.handleRoot, true))
-	return s.guard(mux)
-}
-
-// guard rejects requests whose Host is not this listener and adds the response
-// headers a console page should always have.
-func (s *Server) guard(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'")
-		if !s.hostAllowed(r.Host) {
-			http.Error(w, "unexpected Host header", http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (s *Server) hostAllowed(hostport string) bool {
-	if s.wildcard {
-		return true
-	}
-	return s.allowed[strings.ToLower(hostport)]
-}
-
-// checkOrigin implements the gorilla origin policy: a browser page may only
-// open the socket when it was served by this gateway. A missing Origin is a
-// non-browser client (tests, scripts) and is left to the token.
-func (s *Server) checkOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	return s.hostAllowed(u.Host)
-}
-
-// auth accepts the token from the query string (first visit, links) or from the
-// cookie it sets, and answers with a small form when neither matches.
-func (s *Server) auth(next http.HandlerFunc, redirect bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if tok := r.URL.Query().Get("token"); tok != "" && s.validToken(tok) {
-			http.SetCookie(w, &http.Cookie{
-				Name:     s.cookie,
-				Value:    s.token,
-				Path:     "/",
-				HttpOnly: true,
-				SameSite: http.SameSiteStrictMode,
-			})
-			// Only a page load is worth redirecting; a POST keeps its method
-			// so a rejected write still reads as a rejected write.
-			if redirect && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-				// Drop the secret from the address bar and from history.
-				http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
-				return
-			}
-			next(w, r)
-			return
-		}
-		if c, err := r.Cookie(s.cookie); err == nil && s.validToken(c.Value) {
-			next(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write(tokenPage)
-	}
-}
-
-func (s *Server) validToken(got string) bool {
-	if got == "" || len(got) != len(s.token) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+	mux.HandleFunc("/ws", s.gate.auth(s.handleWS, false))
+	mux.HandleFunc("/api/status", s.gate.auth(s.handleStatus, false))
+	mux.HandleFunc("/", s.gate.auth(s.handleRoot, true))
+	return s.gate.guard(mux)
 }
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
@@ -345,16 +267,19 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 
 // status is the JSON payload of /api/status and the WS "state" message.
 type status struct {
-	Session   string           `json:"session"`
-	Port      string           `json:"port"`
-	Baud      int              `json:"baud,omitempty"`
-	RxSeq     uint64           `json:"rx_seq"`
-	OldestSeq uint64           `json:"oldest_seq"`
-	Buffered  int              `json:"buffered"`
-	LostBytes uint64           `json:"lost_bytes"`
-	Share     string           `json:"share"`
-	Bridge    api.BridgeStatus `json:"bridge"`
-	Log       string           `json:"log,omitempty"`
+	Session   string `json:"session"`
+	Port      string `json:"port"`
+	Baud      int    `json:"baud,omitempty"`
+	RxSeq     uint64 `json:"rx_seq"`
+	OldestSeq uint64 `json:"oldest_seq"`
+	Buffered  int    `json:"buffered"`
+	LostBytes uint64 `json:"lost_bytes"`
+	Share     string `json:"share"`
+	// ReadOnly reports whether this console refuses keyboard input. The
+	// session directory reads it to label a console without opening a socket.
+	ReadOnly bool             `json:"read_only"`
+	Bridge   api.BridgeStatus `json:"bridge"`
+	Log      string           `json:"log,omitempty"`
 }
 
 func (s *Server) status() status {
@@ -368,6 +293,7 @@ func (s *Server) status() status {
 		Buffered:  st.Buffered,
 		LostBytes: st.LostBytes,
 		Share:     s.src.ShareMode(),
+		ReadOnly:  !s.opts.Write,
 		Bridge:    s.src.BridgeStatus(),
 		Log:       s.src.LogPath(),
 	}
@@ -791,24 +717,4 @@ func newToken() string {
 		return fmt.Sprintf("t%x", time.Now().UnixNano())
 	}
 	return hex.EncodeToString(b[:])
-}
-
-func allowedHosts(host, port string) map[string]bool {
-	out := map[string]bool{}
-	add := func(h string) { out[strings.ToLower(net.JoinHostPort(h, port))] = true }
-	switch host {
-	case "", "0.0.0.0", "::":
-		return out // wildcard: hostAllowed accepts everything
-	}
-	add(host)
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		add("localhost")
-		add("127.0.0.1")
-		add("::1")
-	}
-	if host == "localhost" {
-		add("127.0.0.1")
-		add("::1")
-	}
-	return out
 }

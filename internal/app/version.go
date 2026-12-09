@@ -23,6 +23,7 @@ var Capabilities = []string{
 	"web-ready-fd", // --web-ready-fd N
 	"web-url",      // ttypal web-url
 	"web-write",    // --web-write (keyboard input + single-writer lease)
+	"web-dir",      // ttypal web (session directory)
 }
 
 // RunVersion implements `ttypal version`.
