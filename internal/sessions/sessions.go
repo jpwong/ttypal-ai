@@ -22,8 +22,10 @@ type Row struct {
 	Socket  string
 	Log     string
 	Share   string
-	RX      uint64
-	Live    bool
+	// Web is the browser console root recorded at startup, without its token.
+	Web  string
+	RX   uint64
+	Live bool
 }
 
 // List reads every discovery file and probes the endpoint, so a session counts
@@ -54,6 +56,7 @@ func List(timeout time.Duration) ([]Row, error) {
 			PID:     info.PID,
 			Started: info.Started,
 			Socket:  info.Socket,
+			Web:     info.Web,
 		}
 		resp, err := api.NewClientWithToken(info.Socket, info.Token, timeout).
 			Request(map[string]any{"cmd": "status"})

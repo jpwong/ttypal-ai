@@ -33,6 +33,7 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		"-mode": true, "-last-n": true, "-duration": true,
 		"-session": true, "-log-dir": true,
 		"-log-rotate-mb": true, "-log-keep": true, "-log-time-format": true,
+		"-web": true, "-web-token": true, "-web-ready-fd": true, "-web-write": true,
 	})
 	fs := flag.NewFlagSet("ttypal attach", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -55,6 +56,10 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 
 		sessionName = fs.String("session", "", "session name for discovery (default: platform_endpoint)")
 		noAPI       = fs.Bool("no-api", false, "disable the local control socket")
+		webAddr     = fs.String("web", "", "serve a read-only browser console on this address (e.g. 127.0.0.1:7681, 0 = any free port)")
+		webToken    = fs.String("web-token", "", "fixed browser console token (default: random per run)")
+		webReadyFD  = fs.Int("web-ready-fd", -1, "write the console URL and token as one JSON line to this descriptor (POSIX)")
+		webWrite    = fs.Bool("web-write", false, "allow typing from the browser console (default: read-only)")
 		logDir      = fs.String("log-dir", "", "log directory")
 		logRotateMB = fs.Int("log-rotate-mb", 10, "rotate the console log at this size in MiB (0=never)")
 		logKeep     = fs.Int("log-keep", logging.DefaultMaxFiles, "number of rotated logs to keep (0=all)")
@@ -137,6 +142,13 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	if *headless && !headlessChild() {
 		return startHeadless("attach", args, sessionLabel, *logDir, stdout, stderr)
 	}
+	if headlessChild() {
+		// See RunClient: a detached child has no inherited ready descriptor.
+		if *webReadyFD >= 0 {
+			fmt.Fprintln(stderr, "ttypal attach: --web-ready-fd ignored in a headless child; use the parent's web= line")
+		}
+		*webReadyFD = -1
+	}
 
 	useRaw := *raw || (!*headless && interactiveTTY())
 
@@ -218,11 +230,33 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 	pub.Disable()
 	defer pub.Close()
 
+	backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
+
+	// A remote attachment is read-only from the browser as well; the gateway
+	// reads the same session hub the console and tail use. It starts before the
+	// control API so the discovery file records its address in one write.
+	var webURL, webBase, webCred string
+	if *webAddr != "" {
+		wsrv, err := startWebGateway(backend, *webAddr, *webToken, sessionLabel, 0, *webReadyFD, *webWrite, logger)
+		if err != nil {
+			fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
+			return 1
+		}
+		defer wsrv.Close()
+		webBase, webCred = wsrv.URL(), wsrv.Token()
+		webURL = wsrv.URLWithToken()
+	}
+
 	var socketPath string
 	apiReady := false
 	if !*noAPI {
-		backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
 		srv := api.New(backend, sessionLabel, src.PortName(), 0, logger)
+		if webBase != "" {
+			if err := srv.SetWeb(webBase, webCred); err != nil {
+				fmt.Fprintf(stderr, "ttypal attach: %v\n", err)
+				return 1
+			}
+		}
 		if err := srv.Start(); err != nil {
 			logger.Warn("control api disabled", "err", err)
 		} else {
@@ -268,6 +302,7 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 			Port:    src.PortName(),
 			Socket:  socketPath,
 			Log:     logPath,
+			Web:     webURL,
 		})
 		<-ctx.Done()
 		return fatalExit()

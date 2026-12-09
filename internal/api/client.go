@@ -186,5 +186,8 @@ func LoadSession(name string) (SessionInfo, bool) {
 	if err := json.Unmarshal(data, &info); err != nil || !ValidSocket(info.Socket) {
 		return SessionInfo{}, false
 	}
+	if info.Web != "" && !ValidWebURL(info.Web) {
+		return SessionInfo{}, false
+	}
 	return info, true
 }

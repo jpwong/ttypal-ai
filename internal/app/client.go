@@ -56,6 +56,11 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 		share       = fs.String("share", "rw", "remote share mode: rw or ro")
 		noAPI       = fs.Bool("no-api", false, "disable the local control socket")
 
+		webAddr    = fs.String("web", "", "serve a read-only browser console on this address (e.g. 127.0.0.1:7681, 0 = any free port)")
+		webToken   = fs.String("web-token", "", "fixed browser console token (default: random per run)")
+		webReadyFD = fs.Int("web-ready-fd", -1, "write the console URL and token as one JSON line to this descriptor (POSIX)")
+		webWrite   = fs.Bool("web-write", false, "allow typing from the browser console (default: read-only)")
+
 		bridgeOn       = fs.Bool("bridge", false, "publish this session to a relay")
 		bridgeRelay    = fs.String("bridge-relay", "", "relay URL for --bridge (tls://host:port)")
 		bridgePlatform = fs.String("bridge-platform", "", "platform id for --bridge")
@@ -77,6 +82,15 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	if *share != "rw" && *share != "ro" {
 		fmt.Fprintln(stderr, "ttypal client: --share must be rw or ro")
 		return 2
+	}
+	if headlessChild() {
+		// A detached child does not inherit the parent's extra descriptors, so
+		// writing the ready line there would fail or, worse, hit an unrelated
+		// inherited file. The parent reports the URL from the status file.
+		if *webReadyFD >= 0 {
+			fmt.Fprintln(stderr, "ttypal client: --web-ready-fd ignored in a headless child; use the parent's web= line")
+		}
+		*webReadyFD = -1
 	}
 
 	scfg := serial.DefaultConfig()
@@ -209,13 +223,36 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 	}
 
 	sessionLabel = apiName
+	backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
+
+	// The browser console is a subscriber like the raw console and tail: it
+	// reads the session hub directly, so it works with --no-api as well. Start
+	// it before the control API so the discovery file records its address in
+	// one write instead of rewriting the file later.
+	var webURL, webBase, webCred string
+	if *webAddr != "" {
+		wsrv, err := startWebGateway(backend, *webAddr, *webToken, sessionLabel, scfg.Baud, *webReadyFD, *webWrite, logger)
+		if err != nil {
+			fmt.Fprintf(stderr, "ttypal client: %v\n", err)
+			return 1
+		}
+		defer wsrv.Close()
+		webBase, webCred = wsrv.URL(), wsrv.Token()
+		webURL = wsrv.URLWithToken()
+	}
+
 	var socketPath string
 	apiReady := false
 	if !*noAPI {
-		backend := &clientBackend{sess: sess, logPath: logPath, pub: pub}
 		// Pass an empty port so the backend reports the resolved device name
 		// instead of the literal "auto".
 		srv := api.New(backend, sessionLabel, "", scfg.Baud, logger)
+		if webBase != "" {
+			if err := srv.SetWeb(webBase, webCred); err != nil {
+				fmt.Fprintf(stderr, "ttypal client: %v\n", err)
+				return 1
+			}
+		}
 		if err := srv.Start(); err != nil {
 			logger.Warn("control api disabled", "err", err)
 		} else {
@@ -262,6 +299,7 @@ func RunClient(args []string, stdout, stderr io.Writer) int {
 			Port:    dev.PortName(),
 			Socket:  socketPath,
 			Log:     logPath,
+			Web:     webURL,
 		})
 		<-ctx.Done()
 	} else if useRaw {

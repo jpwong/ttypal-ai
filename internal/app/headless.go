@@ -24,7 +24,9 @@ type headlessStatus struct {
 	Port    string `json:"port"`
 	Socket  string `json:"socket"`
 	Log     string `json:"log"`
-	Error   string `json:"error"`
+	// Web is the browser console URL, including its token, when --web is set.
+	Web   string `json:"web,omitempty"`
+	Error string `json:"error"`
 }
 
 func headlessChild() bool { return os.Getenv(headlessEnv) == "1" }
@@ -130,6 +132,9 @@ func startHeadless(subcommand string, args []string, label, logDir string, stdou
 
 	fmt.Fprintf(stdout, "session=%s pid=%d port=%s socket=%s log=%s daemon_log=%s\n",
 		st.Session, st.PID, st.Port, st.Socket, st.Log, daemonLog)
+	if st.Web != "" {
+		fmt.Fprintf(stdout, "web=%s\n", st.Web)
+	}
 	return 0
 }
 

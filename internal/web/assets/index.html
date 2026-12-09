@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ttypal</title>
+<link rel="stylesheet" href="/vendor/xterm.css">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #0b0f14; color: #c8d2dc;
+    font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 6px 12px; border-bottom: 1px solid #1d2733; background: #0e141b;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #5a6b7d; flex: none; }
+  .dot.live { background: #3fb950; box-shadow: 0 0 6px #3fb950; }
+  .dot.retry { background: #d29922; }
+  .dot.dead { background: #f85149; }
+  #state { text-transform: uppercase; letter-spacing: .06em; font-size: 11px; color: #8b98a5; }
+  #session { font-weight: 600; color: #e6edf3; }
+  #meta { color: #8b98a5; }
+  .chips { display: flex; gap: 10px; margin-left: auto; flex-wrap: wrap; }
+  .chip { color: #8b98a5; white-space: nowrap; }
+  .chip b { color: #c8d2dc; font-weight: 500; }
+  label.follow { display: flex; align-items: center; gap: 5px; color: #8b98a5; }
+  #ro { color: #d29922; border: 1px solid #3d2f12; background: #1c1608; padding: 0 6px; border-radius: 4px; font-size: 11px; white-space: nowrap; }
+  #ro.write { color: #3fb950; border-color: #1f4d2a; background: #0d2818; }
+  button.tool { font: inherit; font-size: 11px; color: #c8d2dc; background: #16202b; border: 1px solid #2a3644;
+                border-radius: 4px; padding: 1px 8px; cursor: pointer; }
+  button.tool:hover { background: #1d2a37; }
+  button.tool[hidden] { display: none; }
+  main { flex: 1; min-height: 0; padding: 6px 10px 4px; }
+  #term { width: 100%; height: 100%; }
+  .xterm .xterm-viewport { background: transparent !important; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <span id="state">connecting</span>
+  <span id="session">session</span>
+  <span id="meta"></span>
+  <span id="ro">READ-ONLY</span>
+  <button class="tool" id="takeover" hidden>take over</button>
+  <button class="tool" id="fit" hidden title="send stty rows/cols to the board">match size</button>
+  <div class="chips">
+    <span class="chip">rx <b id="rx">-</b></span>
+    <span class="chip">buf <b id="buf">-</b></span>
+    <span class="chip">share <b id="share">-</b></span>
+    <span class="chip">bridge <b id="bridge">-</b></span>
+    <label class="follow"><input type="checkbox" id="follow" checked> follow</label>
+  </div>
+</header>
+<main><div id="term"></div></main>
+<noscript>This console needs JavaScript.</noscript>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

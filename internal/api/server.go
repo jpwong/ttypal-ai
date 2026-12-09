@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -64,6 +65,10 @@ type Server struct {
 	// permissions cannot protect a TCP port from other local processes.
 	token        string
 	requireToken bool
+	// webURL and webToken describe the optional browser console. They are set
+	// before Start so the discovery file records them in one write.
+	webURL   string
+	webToken string
 	// id identifies this instance in the session file so Close only removes the
 	// socket it created (inode checks are unreliable: tmpfs reuses inodes).
 	id string
@@ -117,6 +122,20 @@ func newToken() string {
 // SocketPath returns the path clients connect to.
 func (s *Server) SocketPath() string { return s.socket }
 
+// SetWeb records the browser console address in the discovery file. It must be
+// called before Start: the file is written once, so there is no rewrite race
+// with readers.
+func (s *Server) SetWeb(url, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ln != nil {
+		return errors.New("api: SetWeb must be called before Start")
+	}
+	s.webURL = url
+	s.webToken = token
+	return nil
+}
+
 // Start listens on the Unix socket and writes the discovery file.
 func (s *Server) Start() error {
 	if s.network == "unix" {
@@ -149,6 +168,7 @@ func (s *Server) Start() error {
 		s.socket = s.address
 	}
 	socket := s.socket
+	webURL, webToken := s.webURL, s.webToken
 	s.mu.Unlock()
 
 	info := SessionInfo{
@@ -157,6 +177,8 @@ func (s *Server) Start() error {
 		Socket:   socket,
 		PID:      os.Getpid(),
 		ID:       s.id,
+		Web:      webURL,
+		WebToken: webToken,
 	}
 	if s.requireToken {
 		info.Token = s.token

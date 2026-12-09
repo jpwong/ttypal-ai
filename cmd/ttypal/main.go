@@ -12,8 +12,6 @@ import (
 	"strings"
 
 	"github.com/jpwong/ttypal-ai/internal/app"
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/version"
 )
 
 func main() {
@@ -24,8 +22,7 @@ func main() {
 
 	arg := os.Args[1]
 	if arg == "version" || arg == "--version" || arg == "-v" {
-		fmt.Printf("ttypal %s (protocol %d)\n", version.Version, protocol.Version)
-		return
+		os.Exit(app.RunVersion(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if arg == "help" || arg == "--help" || arg == "-h" {
 		usage()
@@ -62,6 +59,8 @@ func main() {
 		code = app.RunStop(os.Args[2:], os.Stdout, os.Stderr)
 	case "ctl":
 		code = app.RunCtl(os.Args[2:], os.Stdout, os.Stderr)
+	case "web-url":
+		code = app.RunWebURL(os.Args[2:], os.Stdout, os.Stderr)
 	default:
 		fmt.Fprintf(os.Stderr, "ttypal: unknown command %q\n\n", arg)
 		usage()
@@ -86,7 +85,8 @@ Usage:
   ttypal ls [flags]       list every live session (foreground and headless)
   ttypal stop [flags]     stop a running session
   ttypal ctl [flags] ...  control bridge/share on a running session
-  ttypal version          print version
+  ttypal web-url [flags]  print a running session's browser console URL
+  ttypal version          print version (--json adds capabilities)
 
 Run "ttypal <command> -h" for command flags.
 `)

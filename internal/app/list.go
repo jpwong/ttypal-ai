@@ -20,8 +20,11 @@ type sessionRow struct {
 	Socket  string `json:"socket"`
 	Log     string `json:"log,omitempty"`
 	Share   string `json:"share,omitempty"`
-	RX      uint64 `json:"rx_seq,omitempty"`
-	Live    bool   `json:"live"`
+	// Web is the browser console root without its token; use `web-url` for a
+	// URL that opens.
+	Web  string `json:"web,omitempty"`
+	RX   uint64 `json:"rx_seq,omitempty"`
+	Live bool   `json:"live"`
 }
 
 // RunList implements `ttypal ls`: list every live session, foreground or
@@ -60,7 +63,7 @@ func RunList(args []string, stdout, stderr io.Writer) int {
 			out = append(out, sessionRow{
 				Name: r.Name, Port: r.Port, Baud: r.Baud, PID: r.PID,
 				Started: r.Started, Socket: r.Socket, Log: r.Log,
-				Share: r.Share, RX: r.RX, Live: r.Live,
+				Share: r.Share, Web: r.Web, RX: r.RX, Live: r.Live,
 			})
 		}
 		enc := json.NewEncoder(stdout)

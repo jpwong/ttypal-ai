@@ -660,3 +660,75 @@ func TestLiveSession(t *testing.T) {
 		t.Fatal("closed session must not be live")
 	}
 }
+
+func TestSessionFileRecordsWebConsole(t *testing.T) {
+	ring := ringbuf.New(64, "boot")
+	dev := &echoDevice{ring: ring}
+	sess := session.New(ring, dev, session.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	dev.sess = sess
+	backend := &testBackend{sess: sess, dev: dev, logPath: "test.log", share: "rw"}
+
+	name := "ttypal-test-web"
+	srv := New(backend, name, "COM5", 115200, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := srv.SetWeb("http://127.0.0.1:7681/", "wtok"); err != nil {
+		t.Fatalf("SetWeb: %v", err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(srv.Close)
+
+	info, ok := LoadSession(name)
+	if !ok {
+		t.Fatal("session file is not loadable")
+	}
+	if info.Web != "http://127.0.0.1:7681/" || info.WebToken != "wtok" {
+		t.Fatalf("web = %q token = %q", info.Web, info.WebToken)
+	}
+}
+
+func TestSetWebAfterStartFails(t *testing.T) {
+	srv, _, _ := startAPI(t)
+	if err := srv.SetWeb("http://127.0.0.1:1/", "x"); err == nil {
+		t.Fatal("SetWeb after Start must fail instead of silently doing nothing")
+	}
+}
+
+func TestValidWebURL(t *testing.T) {
+	good := []string{
+		"http://127.0.0.1:7681/",
+		"https://[::1]:9000/",
+		"http://localhost:1/",
+	}
+	for _, raw := range good {
+		if !ValidWebURL(raw) {
+			t.Fatalf("ValidWebURL(%q) = false", raw)
+		}
+	}
+	bad := []string{
+		"",
+		"http://evil.example/",
+		"http://10.0.0.5:7681/",
+		"ftp://127.0.0.1:7681/",
+		"127.0.0.1:7681",
+	}
+	for _, raw := range bad {
+		if ValidWebURL(raw) {
+			t.Fatalf("ValidWebURL(%q) = true", raw)
+		}
+	}
+}
+
+func TestLoadSessionRejectsForeignWebURL(t *testing.T) {
+	name := "ttypal-test-badweb"
+	_ = WriteSession(name, SessionInfo{
+		Socket: SocketPath(name),
+		PID:    os.Getpid(),
+		Web:    "http://evil.example/console",
+	})
+	t.Cleanup(func() { RemoveSession(name, os.Getpid()) })
+
+	if _, ok := LoadSession(name); ok {
+		t.Fatal("a session file that points the console at a remote page must be rejected")
+	}
+}

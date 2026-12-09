@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,6 +46,12 @@ type SessionInfo struct {
 	// Token authenticates requests on the loopback TCP endpoint, where file
 	// permissions cannot protect the socket. It is omitted for UNIX sockets.
 	Token string `json:"token,omitempty"`
+	// Web is the browser console root (for example http://127.0.0.1:7681/)
+	// when the session was started with --web.
+	Web string `json:"web,omitempty"`
+	// WebToken is that console's token. The session file is 0600, the same
+	// trust level as Token above; `ls --json` never exposes it.
+	WebToken string `json:"web_token,omitempty"`
 }
 
 // WriteSession writes the discovery file used by control clients.
@@ -93,6 +100,22 @@ func RemoveSession(name string, pid int) {
 // ValidSocket reports whether an endpoint from a session file may be dialled.
 // Session files live in a shared directory, so the endpoint is restricted to
 // this directory (UNIX socket) or to loopback (TCP).
+// ValidWebURL reports whether a recorded console address is safe to hand to a
+// browser. Only loopback addresses are accepted: a planted session file must
+// not be able to point a desktop shell at a remote page.
+func ValidWebURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func ValidSocket(endpoint string) bool {
 	if endpoint == "" {
 		return false
