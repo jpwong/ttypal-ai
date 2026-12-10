@@ -215,9 +215,12 @@ last frame it rendered, so a reload resumes exactly; a jump in the sequence is
 the only gap signal required, and it renders the same `[ttypal] gap` marker the
 console log writes. `hello`, `state` and `end` are JSON text frames.
 
-Authentication is one random token per gateway, accepted in the query once and
-then kept in an HttpOnly cookie named after the bound port, so two sessions on
-one host do not overwrite each other's cookie. A request whose `Host` header is
+Authentication is one random token per gateway. A directly opened page accepts
+it in the query once, keeps it in an HttpOnly cookie named after the bound port
+and drops it from the address bar, so two sessions on one host do not overwrite
+each other's cookie. A page that arrives in a cross-site iframe keeps the token
+on its URL and repeats it on its assets and WebSocket, because browsers withhold
+that cookie from a third-party frame. A request whose `Host` header is
 not the listener and a browser socket whose `Origin` is not the page are both
 rejected, which is what keeps a hostile page from reaching a console through
 DNS rebinding or a same-origin `fetch`.
@@ -252,8 +255,10 @@ from the core: `Core` execs the bundled `ttypal` binary for `version --json`,
 the capability list before enabling actions. The shell is a single Wails
 asset-server window with a tab strip. A launcher tab embeds the setup form; a
 session tab embeds the session's browser console in an iframe, so the console
-page keeps its own origin, WebSocket and cookie. `--open` selects a session tab
-through the page URL.
+page keeps its own origin and WebSocket. Because the iframe is cross-site to
+the shell, browsers withhold the console's SameSite=Strict cookie; the token
+therefore stays on the iframe URL and is repeated on the page's assets and
+WebSocket. `--open` selects a session tab through the page URL.
 
 Session ownership is tracked in `Manager` (which sessions this window started),
 and the quit dialog only stops those. Closing a session tab only drops that

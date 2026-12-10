@@ -87,6 +87,7 @@ func probeCore(path string) (*Core, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version", "--json")
+	hideConsoleWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("version --json failed: %w", err)
@@ -120,6 +121,7 @@ func (c *Core) run(timeout time.Duration, args ...string) (stdout, stderr string
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.Path, args...)
+	hideConsoleWindow(cmd)
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errOut

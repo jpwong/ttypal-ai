@@ -87,11 +87,21 @@ func (g *gate) auth(next http.HandlerFunc, redirect bool) http.HandlerFunc {
 				SameSite: http.SameSiteStrictMode,
 			})
 			// Only a page load is worth redirecting; a POST keeps its method
-			// so a rejected write still reads as a rejected write.
-			if redirect && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-				// Drop the secret from the address bar and from history.
-				http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
-				return
+			// so a rejected write still reads as a rejected write. Assets keep
+			// their token so an embedded page can load them without a cookie.
+			if redirect && r.URL.Path == "/" &&
+				(r.Method == http.MethodGet || r.Method == http.MethodHead) {
+				// A cross-site iframe cannot use this cookie: browsers withhold
+				// a SameSite=Strict cookie from subframe and subresource
+				// requests, so the redirect would land right back on the token
+				// form. The desktop shell embeds consoles that way
+				// (wails.localhost -> 127.0.0.1), so keep the token on the URL;
+				// handleRoot hands it to the page and its assets.
+				if r.Header.Get("Sec-Fetch-Dest") != "iframe" {
+					// Drop the secret from the address bar and from history.
+					http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
+					return
+				}
 			}
 			next(w, r)
 			return

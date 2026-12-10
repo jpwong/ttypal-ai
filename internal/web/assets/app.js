@@ -140,12 +140,18 @@
     timer = setTimeout(connect, delay);
   };
 
+  // Embedded pages carry the token on their URL because a cross-site iframe
+  // does not receive the SameSite=Strict cookie; a directly opened page is
+  // redirected to "/" and authenticates the socket with that cookie instead.
+  const urlToken = new URLSearchParams(location.search).get('token');
+
   const connect = () => {
     clearTimeout(timer);
     if (ended) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const auth = urlToken ? '&token=' + encodeURIComponent(urlToken) : '';
     const ws = new WebSocket(
-      proto + '//' + location.host + '/ws?from_seq=' + expected
+      proto + '//' + location.host + '/ws?from_seq=' + expected + auth
     );
     ws.binaryType = 'arraybuffer';
     view = ws;

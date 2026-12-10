@@ -179,11 +179,15 @@ Address and token:
 | `--web 0` | `127.0.0.1`, OS-assigned port |
 | `--web 0.0.0.0:7681` | all interfaces, with a warning in the log |
 
-The token is printed once in the startup line. It is accepted as `?token=...`,
-stored in an HttpOnly, SameSite=Strict cookie and then removed from the address
-bar. The gateway rejects requests whose `Host` is not the listener and browser
-sockets whose `Origin` is not its own page, so a hostile page cannot reach a
-console through DNS rebinding or a plain cross-origin `fetch`.
+The token is printed once in the startup line. On a direct page load it is
+accepted as `?token=...`, stored in an HttpOnly, SameSite=Strict cookie and then
+removed from the address bar. A console embedded in a cross-site iframe, such
+as a desktop shell's session tab, keeps the token on the iframe URL instead: it
+is repeated on the page's assets and WebSocket, because browsers do not send a
+SameSite=Strict cookie from a third-party frame. The gateway rejects requests
+whose `Host` is not the listener and browser sockets whose `Origin` is not its
+own page, so a hostile page cannot reach a console through DNS rebinding or a
+plain cross-origin `fetch`.
 
 `--headless` reports the URL in its startup output:
 

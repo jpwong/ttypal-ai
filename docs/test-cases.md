@@ -263,6 +263,7 @@ bridge/relay 配置。
 | `TestNormalizeAddr` | `--web` 简写归一；裸端口和 `:端口` 都落到 loopback，`0` 取随机端口 |
 | `TestStatusRequiresToken` | 无 token / 错 token 返回 401，正确 token 返回计数器 |
 | `TestPageSetsCookieAndDropsToken` | 页面首次带 token 换 HttpOnly、SameSite=Strict 的 cookie 并重定向，之后靠 cookie 取页面和静态资源 |
+| `TestPageInCrossSiteIframeKeepsToken` | 跨站 iframe 请求（`Sec-Fetch-Dest: iframe`）不重定向，token 写进页面资源 URL，静态资源和 WebSocket 无需 cookie 即可用 |
 | `TestForeignHostRejected` | `Host` 不是本监听地址时 403（防 DNS rebinding） |
 | `TestForeignOriginRejected` | 跨源 `Origin` 的 WebSocket 握手被拒 |
 | `TestWebSocketWithoutToken` | 无 token 的升级请求返回 401 |

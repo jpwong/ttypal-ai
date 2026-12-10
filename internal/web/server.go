@@ -32,6 +32,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -260,9 +261,36 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing page", http.StatusInternalServerError)
 		return
 	}
+	// A page opened with the token on the URL is usually embedded in a
+	// cross-site iframe, where the SameSite=Strict cookie is not sent for the
+	// assets and the WebSocket. Carry the token through to both so the page
+	// works without the cookie (see gate.auth).
+	if tok := r.URL.Query().Get("token"); tok != "" {
+		page = withAssetToken(page, tok)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(page)
+}
+
+// assetRef matches the page's local script and stylesheet references.
+var assetRef = regexp.MustCompile(`(src|href)="(/(?:vendor/[^"?]+|app\.js))"`)
+
+// withAssetToken appends the console token to every local asset reference, so
+// the page can load them when the browser withholds the session cookie (a
+// cross-site iframe such as the desktop shell's console tab).
+func withAssetToken(page []byte, token string) []byte {
+	suffix := "?token=" + url.QueryEscape(token)
+	return assetRef.ReplaceAllFunc(page, func(match []byte) []byte {
+		parts := assetRef.FindSubmatch(match)
+		out := make([]byte, 0, len(match)+len(suffix))
+		out = append(out, parts[1]...)
+		out = append(out, `="`...)
+		out = append(out, parts[2]...)
+		out = append(out, suffix...)
+		out = append(out, '"')
+		return out
+	})
 }
 
 // status is the JSON payload of /api/status and the WS "state" message.

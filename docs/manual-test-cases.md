@@ -152,6 +152,7 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 | W28 | 目录鉴权 | 不带 token / 错误 token 打开目录；`curl -H 'Host: evil.example' '<目录URL>/'` | 401 表单；403 |
 | W29 | 无控制台会话 | 一个会话不带 `--web`，再打开目录 | 该行显示 `no console` 和 `start it with --web` |
 | W30 | 目录与 console cookie 共存 | 同一浏览器先开目录，再开两个不同端口的控制台 | 三者互不串 token，目录刷新后链接仍可用 |
+| W31 | 桌面嵌入 | 桌面壳从 Sessions 打开一个会话标签 | iframe 内直接显示终端，不出现 token 表单；刷新标签仍可用 |
 
 ## launcher
 
@@ -238,9 +239,9 @@ Windows（PowerShell，WebView2 运行时，无需 cgo/GTK）：
 ```powershell
 cd desktop
 mkdir build\bin -Force | Out-Null
-go build -o build\bin\ttypal-desktop.exe .
+go build -trimpath -ldflags "-H windowsgui" -o build\bin\ttypal-desktop.exe .
 cd ..
-go build -o desktop\build\bin\ttypal.exe .\cmd\ttypal
+go build -trimpath -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 .\desktop\build\bin\ttypal-desktop.exe
 ```
 
@@ -276,6 +277,8 @@ go build -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 | D13 | 不安装 AI 选项 | 安装时只选 GUI | PATH 不变、不写 skill；桌面功能正常 |
 | D14 | 重复安装/卸载 | 重复执行 AI 安装，再卸载 | 幂等，无重复 PATH 项；卸载后无残留文件和 PATH 项 |
 | D15 | Windows 本地构建 | 按上面的 PowerShell 命令构建并启动 | 主窗口正常打开；start → 控制台标签 → stop → 关闭主窗口退出全流程通过，无残留会话 |
+| D28 | 无控制台窗口 | 在资源管理器双击 `ttypal-desktop.exe`，并执行 start/open/stop | 全程不弹出命令行窗口（包括启动时探测内核、轮询 `ls` 和停止会话） |
+| D29 | 窗口标题跟随标签 | 在 launcher 点 Start session，再切换到其他标签、切回会话标签 | 标题栏立即变为 `<会话名> — ttypal desktop`；launcher 标签显示 `New session — ttypal desktop` |
 
 2026-12-09 已在 Windows 11（amd64、Go 1.27.4、WebView2）验证 D15，并顺带跑通
 D03/D05 的 Windows 变体：COM5 @ 115200，`go test ./...` 与 `TestLiveSession`

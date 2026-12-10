@@ -66,8 +66,10 @@ Conventional Commits: `type(scope): subject`
 `desktop/` is a separate Go 1.26 module pinned to Wails v3.1.0. The root
 `go test ./...` does not include it; run `make -C desktop test` (purego) or the
 cgo GTK4 build with `make -C desktop build`. On Windows use plain
-`go test ./...` and `go build` in `desktop/` (WebView2 backend, no tags or cgo).
-See [desktop/README.md](desktop/README.md).
+`go test ./...` in `desktop/`, and build the shell with
+`go build -ldflags "-H windowsgui"` so it runs as a GUI binary without a console
+window (WebView2 backend, no tags or cgo). See
+[desktop/README.md](desktop/README.md).
 
 ### Documentation maintenance
 

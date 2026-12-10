@@ -59,12 +59,17 @@ Windows (PowerShell; the shell looks for `ttypal.exe` next to itself):
 ```powershell
 cd desktop
 mkdir build\bin -Force | Out-Null
-go build -o build\bin\ttypal-desktop.exe .
+go build -trimpath -ldflags "-H windowsgui" -o build\bin\ttypal-desktop.exe .
 cd ..
 go build -trimpath -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 
 .\desktop\build\bin\ttypal-desktop.exe
 ```
+
+`-H windowsgui` links the shell as a GUI binary, so double-clicking it does not
+open a console window. The shell also starts its short-lived `ttypal` helpers
+with `CREATE_NO_WINDOW`, so they do not flash one either. Logging then goes
+nowhere; use a terminal build (without the flag) when debugging.
 
 The `desktop/Makefile` targets assume a POSIX shell and GTK; use the commands
 above on Windows.
@@ -169,9 +174,14 @@ window → stop → quit flow all pass.
 - `start` runs `ttypal client --headless --web 127.0.0.1:0` and reads the
   `web=` line, so the shell never guesses a port or a token.
 - A console is embedded in its tab as an iframe pointing at the session's
-  browser console. The page keeps its own origin, WebSocket and cookie;
-  `Console` asks `ttypal web-url` for a tokenized URL and refuses anything that
-  is not loopback.
+  browser console. The page keeps its own origin and WebSocket; `Console` asks
+  `ttypal web-url` for a tokenized URL and refuses anything that is not
+  loopback. The iframe is cross-site to the shell, so the console keeps that
+  token on its URL and uses it for its assets and WebSocket instead of relying
+  on a SameSite cookie the browser would withhold.
+- The native window title follows the active tab (`<name> — ttypal desktop`,
+  or `New session — ttypal desktop` for a launcher), including when a launcher
+  tab turns into a just-started session.
 - New sessions are read-only unless **allow typing** is checked; that flag maps
   to `--web-write` and needs a core with the `web-write` capability.
 - Closing a session tab only closes that view; the session keeps running. If

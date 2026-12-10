@@ -261,6 +261,43 @@ func TestPageSetsCookieAndDropsToken(t *testing.T) {
 	}
 }
 
+// An iframe embedded by another site (the desktop shell's console tab) does
+// not receive the SameSite=Strict cookie. The page must keep the token on its
+// URL and use it for assets and the WebSocket instead of redirecting to the
+// token form.
+func TestPageInCrossSiteIframeKeepsToken(t *testing.T) {
+	srv := startServer(t, newSource(64))
+
+	resp := get(t, srv, "/?token=secret-token", map[string]string{
+		"Sec-Fetch-Dest": "iframe",
+		"Sec-Fetch-Site": "cross-site",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("iframe page = %d, want 200", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	for _, want := range []string{
+		`src="/vendor/xterm.js?token=secret-token"`,
+		`src="/vendor/addon-fit.js?token=secret-token"`,
+		`href="/vendor/xterm.css?token=secret-token"`,
+		`src="/app.js?token=secret-token"`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("page does not carry the token in %s:\n%s", want, body)
+		}
+	}
+
+	// No cookie, only the tokenised URL.
+	resp = get(t, srv, "/app.js?token=secret-token", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("app.js with token = %d, want 200", resp.StatusCode)
+	}
+	appJS, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(appJS), "/ws?from_seq=") || !strings.Contains(string(appJS), "urlToken") {
+		t.Fatal("app.js does not authenticate the WebSocket with the URL token")
+	}
+}
+
 func TestForeignHostRejected(t *testing.T) {
 	srv := startServer(t, newSource(64))
 	resp := get(t, srv, "/api/status?token=secret-token", map[string]string{"Host": "evil.example:80"})

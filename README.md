@@ -149,9 +149,13 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --web 127.0.0.1:7681
   only way to listen on every interface.
 - `--web 0` picks a free port; `--web-ready-fd 3` writes
   `{"url":...,"token":...}` to an inherited descriptor for desktop shells.
-- Every request needs the token from the startup line. It is accepted once in
-  the URL, then kept in an HttpOnly, SameSite=Strict cookie. Host and Origin
-  are validated, so a foreign page cannot open the socket.
+- Every request needs the token from the startup line. A directly opened page
+  accepts it once in the URL, then keeps it in an HttpOnly, SameSite=Strict
+  cookie and drops it from the address bar. A page embedded in a cross-site
+  iframe (the desktop shell's session tab) keeps the token on the iframe URL
+  and carries it to its assets and WebSocket, because browsers do not send that
+  cookie from a third-party frame. Host and Origin are validated, so a foreign
+  page cannot open the socket.
 - `--headless` prints the same URL as a `web=` line; `ttypal attach --web ...`
   gives a browser console to a remote endpoint.
 - `ttypal web-url -S <session>` prints the address of a console that is already
@@ -192,9 +196,9 @@ Windows (PowerShell, WebView2 runtime, no cgo/GTK):
 ```powershell
 cd desktop
 mkdir build\bin -Force | Out-Null
-go build -o build\bin\ttypal-desktop.exe .
+go build -trimpath -ldflags "-H windowsgui" -o build\bin\ttypal-desktop.exe .
 cd ..
-go build -o desktop\build\bin\ttypal.exe .\cmd\ttypal
+go build -trimpath -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 .\desktop\build\bin\ttypal-desktop.exe
 ```
 

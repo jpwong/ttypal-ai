@@ -253,7 +253,7 @@ desktop/              独立 module, go 1.26, module .../ttypal-ai/desktop
 
 - **零 import 核心**：只走 `version --json`、`ls --json`、`web-url`，以及
   `client --headless --web 0` 启动行的 `web=` 地址。
-- 主窗口用 Wails 资源；控制台以 iframe 嵌入会话标签页（`http://127.0.0.1:<port>/?token=...`），页面保留自己的 origin、WebSocket 和 cookie。
+- 主窗口用 Wails 资源；控制台以 iframe 嵌入会话标签页（`http://127.0.0.1:<port>/?token=...`），页面保留自己的 origin 和 WebSocket。iframe 对壳是跨站，浏览器不会发送 SameSite=Strict cookie，因此 token 留在 iframe URL 上，并带到页面资源和 WebSocket。
 - 启动时探测能力：缺 `ls-json` / `web` / `web-url` 就提示版本过低，窗口仍会打开；`ports-json` 缺失时端口下拉退化为文本框。
 - 内核查找顺序：`TTYPAL_BIN` → 壳旁边的 `ttypal`（捆绑发布）→ `PATH`。
 

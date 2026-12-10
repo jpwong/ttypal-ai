@@ -956,6 +956,7 @@ function convertToSession(tab, name) {
     if (other !== tab && other.kind === "session" && other.name === name) closeTab(other.id);
   }
   renderTabs();
+  if (state.active === tab.id) syncWindowTitle();
   loadConsole(tab);
 }
 
