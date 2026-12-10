@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -31,12 +32,14 @@ func TestRelayCredentialAddListRevoke(t *testing.T) {
 	if !strings.Contains(string(data), "[credentials.alice]") || !strings.Contains(string(data), "lab-pc") {
 		t.Fatalf("credential file = %s", data)
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
+		}
 	}
 
 	out.Reset()
@@ -110,8 +113,8 @@ tls_cert = "/tmp/nonexistent.crt"
 tls_key = "/tmp/nonexistent.key"
 
 [auth]
-tokens_file = "`+tokens+`"
-credentials_dir = "`+credDir+`"
+tokens_file = "`+filepath.ToSlash(tokens)+`"
+credentials_dir = "`+filepath.ToSlash(credDir)+`"
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}

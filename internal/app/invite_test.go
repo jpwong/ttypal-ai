@@ -79,14 +79,14 @@ endpoints = ["*"]
 [listen]
 host = "0.0.0.0"
 port = 7443
-tls_cert = "`+cert+`"
-tls_key = "`+filepath.Join(dir, "relay.key")+`"
+tls_cert = "`+filepath.ToSlash(cert)+`"
+tls_key = "`+filepath.ToSlash(filepath.Join(dir, "relay.key"))+`"
 
 [server]
 public_url = "tls://relay.example:7443"
 
 [auth]
-credentials_dir = "`+credDir+`"
+credentials_dir = "`+filepath.ToSlash(credDir)+`"
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
