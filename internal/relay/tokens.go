@@ -37,6 +37,11 @@ type Scope = protocol.Scope
 // would publish a working credential in the repository.
 const placeholderPrefix = "REPLACE"
 
+// WildcardPlatform matches every platform in a consume scope. Publish scopes
+// must name a concrete platform, because one credential claiming every platform
+// would defeat per-machine isolation.
+const WildcardPlatform = "*"
+
 // Credential source limits. Credential files are small by design; the caps keep
 // a misconfigured directory from exhausting memory or file descriptors.
 const (
@@ -219,6 +224,11 @@ func LoadTokens(file string) (Tokens, error) {
 }
 
 func validateScope(name, kind string, s protocol.Scope, consume bool) error {
+	if !consume && s.Platform == WildcardPlatform {
+		// A publish wildcard would let one credential claim endpoints on every
+		// platform, which defeats per-machine isolation.
+		return fmt.Errorf("relay: credential %q publish platform must not be %q", name, WildcardPlatform)
+	}
 	if !protocol.ValidName(s.Platform) {
 		return fmt.Errorf("relay: credential %q has an invalid %s platform %q", name, kind, s.Platform)
 	}
@@ -290,7 +300,7 @@ func (c Credential) CanSee(platform, endpoint string) bool {
 
 func scopeAllows(scopes []protocol.Scope, platform, endpoint, mode string) bool {
 	for _, s := range scopes {
-		if s.Platform != platform {
+		if s.Platform != WildcardPlatform && s.Platform != platform {
 			continue
 		}
 		if !scopeAllowsEndpoint(s, endpoint) {

@@ -160,3 +160,52 @@ func TestLoadCredentialsDirWarnsOnMode(t *testing.T) {
 		t.Fatalf("warnings = %v, want file 0600 and dir 0700 warnings", warnings)
 	}
 }
+
+func TestConsumeWildcardPlatform(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "reader.toml")
+	writeTomlFile(t, path, `
+[credentials.reader]
+token = "reader-token"
+[[credentials.reader.consume]]
+platform = "*"
+endpoints = ["*"]
+mode = "rw"
+`)
+	toks, err := LoadTokens(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	reader, ok := toks.CredentialFor("reader")
+	if !ok {
+		t.Fatal("credential missing")
+	}
+	for _, platform := range []string{"lab-pc", "lab-mac", "any-platform"} {
+		if !reader.CanConsume(platform, "sv15", "rw") {
+			t.Fatalf("wildcard consume should allow %q", platform)
+		}
+		if !reader.CanSee(platform, "sv15") {
+			t.Fatalf("wildcard consume should see %q", platform)
+		}
+	}
+	if reader.CanPublish("lab-pc", "sv15") {
+		t.Fatal("consume wildcard must not grant publish")
+	}
+}
+
+func TestPublishRejectsWildcardPlatform(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "publisher.toml")
+	writeTomlFile(t, path, `
+[credentials.publisher]
+token = "publisher-token"
+[[credentials.publisher.publish]]
+platform = "*"
+endpoints = ["*"]
+`)
+	_, err := LoadTokens(path)
+	if err == nil {
+		t.Fatal("publish with platform \"*\" should be rejected")
+	}
+	if !strings.Contains(err.Error(), "must not be") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

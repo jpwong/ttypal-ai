@@ -7,6 +7,9 @@
 # endpoints supports exact names ("sv15"), path patterns ("sv*") and "*".
 # A consume scope without mode is read-only.
 #
+# A consume scope may set platform = "*" to match every platform on the relay;
+# publish scopes must name a concrete platform.
+#
 # New credentials can also live in auth.credentials_dir, one file per
 # credential and the same [credentials.<name>] schema:
 #
