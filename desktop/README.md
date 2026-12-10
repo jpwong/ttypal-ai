@@ -41,6 +41,16 @@ Windows build:
 - no cgo, GTK or extra build tags: the default Wails Windows backend is pure Go
   and drives WebView2 directly
 
+macOS build:
+
+- `CGO_ENABLED=0 go build -tags purego` — the Cocoa/WebKit backend is pure Go
+  too, so it cross-compiles from Linux to amd64 and arm64
+- the shell has to run from a `.app` bundle to get a dock entry and keyboard
+  focus; the release archive ships `ttypal.app` with both binaries in
+  `Contents/MacOS/` (see `scripts/publish-release.sh` in the portal)
+- the release is unsigned, so a downloaded copy needs
+  `xattr -dr com.apple.quarantine ttypal.app` before the first launch
+
 ## Build and run
 
 From the repository root.
