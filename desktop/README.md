@@ -20,18 +20,19 @@ are not a compatibility promise. The compatibility policy starts at `1.0`.
 - Go 1.26+
 - Wails **v3.1.0** (pinned in `go.mod`)
 
-Release build (`make build`):
+Linux build (`make build`):
 
-- GTK 4 and WebKitGTK 6.0 development headers (`gtk4`, `webkitgtk-6.0` on Arch,
-  `libgtk-4-dev` and `libwebkitgtk-6.0-dev` on Ubuntu 24.04)
-- `CGO_ENABLED=1`
+- no cgo, no GTK/WebKit development headers: the shell is built with Wails'
+  purego backend (`-tags purego,gtk3`) and `CGO_ENABLED=0`, so it cross-compiles
+  to arm64 as well
+- at runtime it needs GTK 3 and WebKit2GTK 4.1 (`libgtk-3.so.0`,
+  `libwebkit2gtk-4.1.so.0` — `gtk3` + `webkit2gtk-4.1` on Arch,
+  `libgtk-3-0` + `libwebkit2gtk-4.1-0` on Debian/Ubuntu). Every distribution
+  from Ubuntu 20.04 / Debian 11 / RHEL 9 onwards ships both.
 
-The cgo GTK4 build is verified on Ubuntu 24.04 (GTK 4.14, WebKitGTK 2.52,
-Go 1.27, Wails v3.1.0).
-
-Local build (`make dev`) uses Wails' purego backend with GTK3 + WebKit2GTK 4.1
-and needs no cgo or development headers, only the runtime libraries. It is for
-development on older hosts; releases use GTK4.
+The purego backend is the one Wails marks experimental; the build and runtime
+library pair above is what the releases use. `make dev` builds the same backend
+without stripping symbols.
 
 Windows build:
 
@@ -48,8 +49,8 @@ Linux, bundled layout
 (`desktop/build/bin/ttypal` + `desktop/build/bin/ttypal-desktop`):
 
 ```bash
-make -C desktop build   # release: cgo, GTK4/WebKitGTK 6.0
-make -C desktop dev     # local: purego, GTK3/WebKit2GTK 4.1
+make -C desktop build   # release: purego, GTK3/WebKit2GTK 4.1, stripped
+make -C desktop dev     # same backend, symbols kept
 
 ./desktop/build/bin/ttypal-desktop
 ```

@@ -262,11 +262,14 @@ WebSocket. `--open` selects a session tab through the page URL.
 
 Session ownership is tracked in `Manager` (which sessions this window started),
 and the quit dialog only stops those. Closing a session tab only drops that
-view; closing the main window quits the shell. `make -C desktop dev` builds with
-the purego GTK3 backend for hosts without WebKitGTK 6.0 development headers;
-`make -C desktop build` is the cgo GTK4 release build. On Windows the same module
-builds with plain `go build` and the default WebView2 backend: no tags, cgo or
-GTK, and the bundled core next to the shell is `ttypal.exe`.
+view; closing the main window quits the shell. Both `make -C desktop build` and
+`make -C desktop dev` use Wails' purego GTK3 backend (`-tags purego,gtk3`,
+`CGO_ENABLED=0`): no cgo and no GTK development headers at build time, and the
+release build cross-compiles to arm64. At runtime the shell needs GTK 3 and
+WebKit2GTK 4.1 (`libgtk-3.so.0`, `libwebkit2gtk-4.1.so.0`), which every
+distribution from Ubuntu 20.04 / Debian 11 / RHEL 9 onwards ships. On Windows the
+same module builds with plain `go build` and the default WebView2 backend: no
+tags, cgo or GTK, and the bundled core next to the shell is `ttypal.exe`.
 
 ## Headless sessions
 

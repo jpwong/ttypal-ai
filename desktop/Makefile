@@ -12,14 +12,15 @@ core:
 	mkdir -p $(BIN)
 	cd .. && $(GO) build -o desktop/$(BIN)/ttypal ./$(CORE)
 
-# Release build: GTK4 + WebKitGTK 6.0 (cgo). Baseline Ubuntu 24.04+.
-# The symbols and DWARF tables are what make an unstripped build ~40% larger;
-# releases ship stripped.
+# Release build: Wails' purego backend with GTK3 + WebKit2GTK 4.1. No cgo and no
+# development headers are needed at build time: the GTK/WebKit libraries are
+# opened with dlopen at startup, so the same binary runs on every distribution
+# that still ships libgtk-3.so.0 and libwebkit2gtk-4.1.so.0 (Ubuntu 20.04+,
+# Debian 11+, RHEL 9, Arch).
 build: core
-	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(BIN)/ttypal-desktop .
+	CGO_ENABLED=0 $(GO) build -tags purego,gtk3 -trimpath -ldflags "-s -w" -o $(BIN)/ttypal-desktop .
 
-# Local build for hosts that only ship GTK3 + WebKit2GTK 4.1. Wails' purego
-# backend needs no cgo and no development headers at build time.
+# Same backend, unstripped, for local debugging.
 dev: core
 	CGO_ENABLED=0 $(GO) build -tags purego,gtk3 -o $(BIN)/ttypal-desktop .
 

@@ -231,7 +231,7 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 Linux/macOS：
 
 ```bash
-make -C desktop dev    # 或 make -C desktop build（需要 GTK4/WebKitGTK 6.0 开发包）
+make -C desktop build  # purego + GTK3，无需 GTK 开发包；运行时需要 GTK3/WebKit2GTK 4.1
 ```
 
 Windows（PowerShell，WebView2 运行时，无需 cgo/GTK）：

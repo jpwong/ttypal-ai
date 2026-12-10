@@ -64,8 +64,10 @@ Conventional Commits: `type(scope): subject`
 ### Desktop shell
 
 `desktop/` is a separate Go 1.26 module pinned to Wails v3.1.0. The root
-`go test ./...` does not include it; run `make -C desktop test` (purego) or the
-cgo GTK4 build with `make -C desktop build`. On Windows use plain
+`go test ./...` does not include it; run `make -C desktop test` and
+`make -C desktop build`. The Linux shell is built with Wails' purego backend
+(`-tags purego,gtk3`, `CGO_ENABLED=0`), so it needs no GTK development headers
+and cross-compiles to arm64; at runtime it wants GTK 3 + WebKit2GTK 4.1. On Windows use plain
 `go test ./...` in `desktop/`, and build the shell with
 `go build -ldflags "-H windowsgui"` so it runs as a GUI binary without a console
 window (WebView2 backend, no tags or cgo). See
