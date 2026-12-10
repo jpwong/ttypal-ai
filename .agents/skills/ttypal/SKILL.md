@@ -83,6 +83,7 @@ ls -l "${XDG_RUNTIME_DIR:-/tmp}"/ttypal-*.session 2>/dev/null
 ## Linux serial device and permissions
 
 ```bash
+ttypal ports            # detected ports, with USB metadata in --json
 ls -l /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
 ```
 
@@ -278,6 +279,10 @@ ttypal relay invite --config /etc/ttypal/relay.toml --credential lab-pc
 
 # On the tester/developer machine: import once
 ttypal pair 'ttypal://pair/...'
+
+# Inspect the imported profiles and the relay catalog
+ttypal connections --json
+ttypal endpoints --connection lab-pc --json
 
 # Publish one endpoint (one process per serial port)
 ttypal bridge lab-pc --endpoint sv15

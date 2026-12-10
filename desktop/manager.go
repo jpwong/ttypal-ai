@@ -10,24 +10,22 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-// Manager owns the shell's view of the core: which sessions it started, which
-// console windows are open, and how closing the list window behaves.
+// Manager owns the shell's view of the core: which sessions it started and how
+// closing the main window behaves. Tabs live in the page; the manager only
+// hands out validated console URLs.
 type Manager struct {
 	app  *application.App
 	core *Core
-	// coreErr is non-nil when no usable core was found. The list window still
+	// coreErr is non-nil when no usable core was found. The main window still
 	// opens so the user can read an actionable message instead of a crash.
 	coreErr error
 
-	listWindow *application.WebviewWindow
+	mainWindow *application.WebviewWindow
 
-	mu      sync.Mutex
-	owned   map[string]bool
-	windows map[string]*application.WebviewWindow
-	urls    map[string]string
+	mu    sync.Mutex
+	owned map[string]bool
 
 	quitting atomic.Bool
 }
@@ -37,14 +35,24 @@ func NewManager(core *Core, coreErr error) *Manager {
 		core:    core,
 		coreErr: coreErr,
 		owned:   map[string]bool{},
-		windows: map[string]*application.WebviewWindow{},
-		urls:    map[string]string{},
 	}
 }
 
-func (m *Manager) attach(app *application.App, listWindow *application.WebviewWindow) {
+func (m *Manager) attach(app *application.App, mainWindow *application.WebviewWindow) {
 	m.app = app
-	m.listWindow = listWindow
+	m.mainWindow = mainWindow
+}
+
+// setTitle mirrors the active tab name in the native window title.
+func (m *Manager) setTitle(title string) {
+	if m.mainWindow == nil {
+		return
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "ttypal desktop"
+	}
+	m.mainWindow.SetTitle(title)
 }
 
 func (m *Manager) coreError() error {
@@ -54,7 +62,7 @@ func (m *Manager) coreError() error {
 	return errors.New("ttypal core is unavailable")
 }
 
-// Status is the shell's startup banner.
+// Status is the core state shown in the window chrome and launcher.
 type Status struct {
 	Ready        bool     `json:"ready"`
 	Core         string   `json:"core"`
@@ -118,6 +126,62 @@ func (m *Manager) start(req StartRequest) (StartResult, error) {
 	return res, nil
 }
 
+// ports returns the serial ports reported by the core. The frontend hides the
+// dropdown and falls back to free text when the capability is missing.
+func (m *Manager) ports() ([]SerialPort, error) {
+	if m.core == nil {
+		return nil, m.coreError()
+	}
+	if !m.core.Has("ports-json") {
+		return nil, errors.New("this ttypal core does not support `ports --json`")
+	}
+	return m.core.ports(3 * time.Second)
+}
+
+// defaults returns the paths the core uses when a flag is empty.
+func (m *Manager) defaults() (Defaults, error) {
+	if m.core == nil {
+		return Defaults{}, m.coreError()
+	}
+	if !m.core.Has("defaults-json") {
+		return Defaults{}, errors.New("this ttypal core does not support `defaults --json`")
+	}
+	return m.core.defaults(3 * time.Second)
+}
+
+// connections lists the relay profiles imported by `ttypal pair`.
+func (m *Manager) connections() (Connections, error) {
+	if m.core == nil {
+		return Connections{}, m.coreError()
+	}
+	if !m.core.Has("connections-json") {
+		return Connections{}, errors.New("this ttypal core does not support `connections --json`")
+	}
+	return m.core.connections(5 * time.Second)
+}
+
+// endpoints asks the relay which platforms and endpoints a profile may use.
+func (m *Manager) endpoints(connection string) (Endpoints, error) {
+	if m.core == nil {
+		return Endpoints{}, m.coreError()
+	}
+	if !m.core.Has("endpoints-json") {
+		return Endpoints{}, errors.New("this ttypal core does not support `endpoints --json`")
+	}
+	return m.core.endpoints(connection, 15*time.Second)
+}
+
+// pair imports a ttypal://pair invite into the user's connections.toml.
+func (m *Manager) pair(req PairRequest) (PairResult, error) {
+	if m.core == nil {
+		return PairResult{}, m.coreError()
+	}
+	if !m.core.Has("pair-json") {
+		return PairResult{}, errors.New("this ttypal core does not support `pair --json`")
+	}
+	return m.core.pair(req, 20*time.Second)
+}
+
 func (m *Manager) stop(name string) error {
 	if m.core == nil {
 		return m.coreError()
@@ -131,58 +195,13 @@ func (m *Manager) stop(name string) error {
 	return nil
 }
 
-// openConsole opens the session's browser console in a native window. Windows
-// are remote-URL windows: the page keeps its own origin, WebSocket and cookie,
-// exactly like a browser tab.
-func (m *Manager) openConsole(name string) error {
+// consoleURL validates the session's console address before the page embeds it
+// in a tab: the core supplies the token, the manager insists on loopback.
+func (m *Manager) consoleURL(name string) (string, error) {
 	if m.core == nil {
-		return m.coreError()
+		return "", m.coreError()
 	}
-	raw, err := m.core.consoleURL(name)
-	if err != nil {
-		return err
-	}
-
-	m.mu.Lock()
-	if win := m.windows[name]; win != nil {
-		stale := m.urls[name] != raw
-		if stale {
-			m.urls[name] = raw
-		}
-		m.mu.Unlock()
-		// The token and port can change across restarts, and the old page may
-		// have shown "session ended"; reload only when the address moved.
-		if stale {
-			win.SetURL(raw)
-		}
-		win.Show()
-		win.Focus()
-		return nil
-	}
-	m.mu.Unlock()
-
-	win := m.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:             "console-" + name,
-		Title:            name + " — ttypal console",
-		Width:            1100,
-		Height:           720,
-		MinWidth:         640,
-		MinHeight:        400,
-		URL:              raw,
-		BackgroundColour: application.NewRGB(11, 15, 20),
-	})
-	win.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
-		m.mu.Lock()
-		delete(m.windows, name)
-		delete(m.urls, name)
-		m.mu.Unlock()
-	})
-
-	m.mu.Lock()
-	m.windows[name] = win
-	m.urls[name] = raw
-	m.mu.Unlock()
-	return nil
+	return m.core.consoleURL(name)
 }
 
 // ownedLive returns the sessions this shell started that are still running.
@@ -221,10 +240,10 @@ func (m *Manager) ownedLive() []string {
 	return kept
 }
 
-// onListClosing always leaves the application: closing the window is the exit
+// onMainClosing always leaves the application: closing the window is the exit
 // gesture. Running sessions started by the shell get an explicit three-way
 // choice instead of being orphaned or killed silently.
-func (m *Manager) onListClosing(ev *application.WindowEvent) {
+func (m *Manager) onMainClosing(ev *application.WindowEvent) {
 	if m.quitting.Load() {
 		return
 	}
@@ -264,7 +283,7 @@ func (m *Manager) confirmQuit(live []string) {
 			m.app.Quit()
 		}()
 	})
-	dialog.AttachToWindow(m.listWindow).Show()
+	dialog.AttachToWindow(m.mainWindow).Show()
 }
 
 // SessionService is the JS-facing API. Methods are called by name from
@@ -283,4 +302,25 @@ func (s *SessionService) Start(req StartRequest) (StartResult, error) {
 
 func (s *SessionService) Stop(name string) error { return s.mgr.stop(name) }
 
-func (s *SessionService) Open(name string) error { return s.mgr.openConsole(name) }
+// Ports lists the serial ports detected by the core.
+func (s *SessionService) Ports() ([]SerialPort, error) { return s.mgr.ports() }
+
+// Defaults returns the runtime defaults (currently the log directory).
+func (s *SessionService) Defaults() (Defaults, error) { return s.mgr.defaults() }
+
+// Connections lists the relay profiles imported by `ttypal pair`.
+func (s *SessionService) Connections() (Connections, error) { return s.mgr.connections() }
+
+// Endpoints lists the relay catalog for one connection profile.
+func (s *SessionService) Endpoints(connection string) (Endpoints, error) {
+	return s.mgr.endpoints(connection)
+}
+
+// Pair imports one invite and returns the created profile.
+func (s *SessionService) Pair(req PairRequest) (PairResult, error) { return s.mgr.pair(req) }
+
+// Console returns the tokenized browser console URL embedded by a session tab.
+func (s *SessionService) Console(name string) (string, error) { return s.mgr.consoleURL(name) }
+
+// SetTitle updates the native window title from the active tab.
+func (s *SessionService) SetTitle(title string) { s.mgr.setTitle(title) }

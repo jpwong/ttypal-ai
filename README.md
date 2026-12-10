@@ -22,8 +22,8 @@ device over TLS.
   platform/endpoint ids and pairing invites
 - Mouse-driven launcher (`ttypal-launcher`) with a pairing page, profile
   dropdowns, mode help, a live session list and a copyable command preview
-- Desktop shell prototype (`desktop/`, Wails v3): session list, start/stop and
-  native console windows, released with the matching core binary
+- Desktop shell prototype (`desktop/`, Wails v3): tabbed launcher and consoles in
+  one window, start/stop, released with the matching core binary
 - AI agent skill for serial debugging
 
 ## Install
@@ -64,6 +64,9 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --headless
 
 # List every session, foreground or background
 ttypal ls
+
+# List detected serial ports (add --json for scripts)
+ttypal ports
 
 # Send a command and wait for the shell prompt
 ttypal send -S board --wait --prompt '# ' 'uname -a'
@@ -166,11 +169,15 @@ cannot disturb a board. See [docs/manual.md](docs/manual.md#browser-console).
 
 ## Desktop shell (prototype)
 
-`desktop/` is a Wails v3 shell around the same binary contract: it lists live
-sessions, starts and stops them, and opens each console in a native remote-URL
-window. It imports nothing from the core; it executes the `ttypal` binary that
-sits next to it (or `TTYPAL_BIN`) and checks `version --json` capabilities at
-startup.
+`desktop/` is a Wails v3 shell around the same binary contract: one window with
+tabs, where the first tab is a launcher and starting a session turns it into the
+session's browser console. The plus button opens another launcher tab, so
+several sessions can be open side by side without extra windows. The launcher
+has Local serial, Remote attach, Bridge publish, Pair, Advanced and Sessions
+pages; relay profiles and endpoint catalogs come from `connections --json` and
+`endpoints --json`, and pairing uses `pair --json`. It imports
+nothing from the core; it executes the `ttypal` binary that sits next to it (or
+`TTYPAL_BIN`) and checks `version --json` capabilities at startup.
 
 Linux:
 
@@ -192,7 +199,7 @@ go build -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 ```
 
 The prototype is verified on Linux (GTK4) and Windows (WebView2). Closing the
-list window quits the shell; sessions it started are kept or stopped through an
+main window quits the shell; sessions it started are kept or stopped through an
 explicit dialog. Packaging, signing, self-update and tray residency are not
 implemented yet. Every release channel must offer an **install for AI / command
 line** option that puts `ttypal` on PATH and refreshes the skill. Details:

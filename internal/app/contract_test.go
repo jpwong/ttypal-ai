@@ -159,8 +159,9 @@ func TestVersionJSONListsCapabilities(t *testing.T) {
 		t.Fatalf("json: %v", err)
 	}
 	want := map[string]bool{
-		"ls-json": false, "web": false, "web-ready-fd": false,
-		"web-url": false, "web-write": false, "web-dir": false,
+		"ls-json": false, "ports-json": false, "defaults-json": false,
+		"connections-json": false, "endpoints-json": false, "pair-json": false,
+		"web": false, "web-ready-fd": false, "web-url": false, "web-write": false, "web-dir": false,
 	}
 	for _, c := range got.Capabilities {
 		if _, ok := want[c]; ok {

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io/fs"
 	"log"
+	"net/url"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -14,7 +15,7 @@ import (
 var frontendFS embed.FS
 
 func main() {
-	openSession := flag.String("open", "", "open this session's console at startup")
+	openSession := flag.String("open", "", "open this session's console tab at startup")
 	flag.Parse()
 
 	frontend, err := fs.Sub(frontendFS, "frontend")
@@ -39,31 +40,30 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend),
 		},
-		// Closing the list window is the exit gesture; terminal windows must
-		// not keep an invisible shell alive.
+		// Closing the main window is the exit gesture; session tabs must not
+		// keep an invisible shell alive.
 		Windows: application.WindowsOptions{
 			DisableQuitOnLastWindowClosed: true,
 		},
 	})
 
-	list := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	startURL := "/"
+	if *openSession != "" {
+		startURL = "/?open=" + url.QueryEscape(*openSession)
+	}
+
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",
 		Title:            "ttypal desktop",
-		Width:            980,
-		Height:           700,
-		MinWidth:         780,
+		Width:            1180,
+		Height:           760,
+		MinWidth:         820,
 		MinHeight:        520,
-		URL:              "/",
+		URL:              startURL,
 		BackgroundColour: application.NewRGB(11, 15, 20),
 	})
-	list.OnWindowEvent(events.Common.WindowClosing, manager.onListClosing)
-	manager.attach(app, list)
-
-	if *openSession != "" {
-		if err := manager.openConsole(*openSession); err != nil {
-			log.Printf("open %s: %v", *openSession, err)
-		}
-	}
+	win.OnWindowEvent(events.Common.WindowClosing, manager.onMainClosing)
+	manager.attach(app, win)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

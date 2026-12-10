@@ -246,14 +246,18 @@ cookie, the `Host` allow-list and the `Origin` check.
 
 `desktop/` is a separate Go module pinned to Wails v3.1.0. It imports nothing
 from the core: `Core` execs the bundled `ttypal` binary for `version --json`,
-`ls --json`, `client --headless --web 0`, `web-url` and `stop`, and validates
-the capability list before enabling actions. The list window is a normal Wails
-asset-server page; console windows are remote-URL windows, so the console page
-keeps its own origin, WebSocket and cookie.
+`ls --json`, `ports --json`, `defaults --json`, `connections --json`,
+`endpoints --json`, `pair --json`, `client --headless --web 0`,
+`attach --headless --web 0`, `web-url` and `stop`, and validates
+the capability list before enabling actions. The shell is a single Wails
+asset-server window with a tab strip. A launcher tab embeds the setup form; a
+session tab embeds the session's browser console in an iframe, so the console
+page keeps its own origin, WebSocket and cookie. `--open` selects a session tab
+through the page URL.
 
 Session ownership is tracked in `Manager` (which sessions this window started),
-and the quit dialog only stops those. Closing the list window quits the shell;
-closing a console window only drops that view. `make -C desktop dev` builds with
+and the quit dialog only stops those. Closing a session tab only drops that
+view; closing the main window quits the shell. `make -C desktop dev` builds with
 the purego GTK3 backend for hosts without WebKitGTK 6.0 development headers;
 `make -C desktop build` is the cgo GTK4 release build. On Windows the same module
 builds with plain `go build` and the default WebView2 backend: no tags, cgo or

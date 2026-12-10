@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,5 +61,33 @@ func TestRunPairImportsInvite(t *testing.T) {
 	doc, _ = connections.Load(path)
 	if _, ok := doc.Connections["lab2"]; !ok {
 		t.Fatal("--name did not create the new profile")
+	}
+}
+
+func TestRunPairJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "connections.toml")
+	t.Setenv(connections.EnvPath, path)
+	inv := connections.Invite{Version: 1, Name: "lab-json", Relay: "tls://relay.example:7443", Token: "secret"}
+	url, err := inv.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := RunPair([]string{"--connections", path, "--json", url}, &out, &errOut); code != 0 {
+		t.Fatalf("pair exit = %d, stderr=%s", code, errOut.String())
+	}
+	if strings.Contains(out.String(), "secret") {
+		t.Fatalf("pair --json leaked the token: %s", out.String())
+	}
+	var got struct {
+		Profile string `json:"profile"`
+		Relay   string `json:"relay"`
+		Config  string `json:"config"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	if got.Profile != "lab-json" || got.Relay != inv.Relay || got.Config != path {
+		t.Fatalf("response = %+v", got)
 	}
 }

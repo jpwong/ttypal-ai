@@ -41,6 +41,7 @@
   let view = null;          // active WebSocket
   let expected = 0;         // next RX sequence number the page has rendered
   let ended = false;
+  let connected = false;
   let retry = 0;
   let timer = null;
   let writeMode = false;    // gateway started with --web-write
@@ -55,12 +56,23 @@
   };
 
   const setWrite = (on) => {
-    canWrite = on && writeMode;
+    canWrite = on && writeMode && !ended;
     term.options.disableStdin = !canWrite;
+    ro.hidden = ended || !connected;
+    takeoverEl.hidden = ended || !connected || !(writeMode && !canWrite);
+    fitEl.hidden = ended || !connected || !canWrite;
+    if (ended || !connected) {
+      ro.className = '';
+      ro.textContent = '';
+      return;
+    }
     ro.className = canWrite ? 'write' : '';
-    ro.textContent = canWrite ? 'WRITE' : (writeMode ? 'OTHER TAB WRITES' : 'READ-ONLY');
-    takeoverEl.hidden = !(writeMode && !canWrite);
-    fitEl.hidden = !canWrite;
+    ro.textContent = canWrite ? 'WRITE' : (writeMode ? 'OTHER TAB TYPING' : 'READ-ONLY');
+    ro.title = canWrite
+      ? 'This tab has the keyboard lease; input goes to the board.'
+      : writeMode
+        ? 'Another browser tab has the keyboard lease; click "take keyboard" to move it here.'
+        : 'This session was started without --web-write; the console is read-only.';
     if (canWrite) term.focus();
   };
 
@@ -96,6 +108,7 @@
         break;
       case 'end':
         ended = true;
+        setWrite(false);
         setState('session ended', 'dead');
         break;
     }
@@ -138,6 +151,7 @@
     view = ws;
 
     ws.onopen = () => {
+      connected = true;
       retry = 0;
       setState('live', 'live');
     };
@@ -151,6 +165,7 @@
     ws.onclose = () => {
       if (view !== ws) return;
       view = null;
+      connected = false;
       setWrite(false);
       setState(ended ? 'session ended' : 'disconnected', ended ? 'dead' : 'retry');
       if (!ended) schedule();

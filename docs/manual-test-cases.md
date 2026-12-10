@@ -142,8 +142,8 @@ ttypal client --port /dev/ttyUSB0 --baud 115200 --session board --web 127.0.0.1:
 | W18 | headless 会话查询 | `--headless --web 0` 启动后执行 `ttypal web-url -S board` | 返回实际端口，URL 可打开 |
 | W19 | 写入 | `--web-write` 启动后在页面输入 `uname -a` 回车 | 板子执行并返回结果 |
 | W20 | 默认只读 | 不带 `--web-write` 时在页面敲键 | 板子无任何输入；服务端主动拒绝键盘帧 |
-| W21 | 租约互斥 | 两个标签页打开同一会话 | 一个显示 `WRITE`，另一个显示 `OTHER TAB WRITES` 且无法输入 |
-| W22 | 接管 | 在等待页点 `take over` | 租约切换，原页面立即变为 `OTHER TAB WRITES` 并不能再输入 |
+| W21 | 租约互斥 | 两个标签页打开同一会话 | 一个显示 `WRITE`，另一个显示 `OTHER TAB TYPING` 且无法输入 |
+| W22 | 接管 | 在等待页点 `take keyboard` | 租约切换，原页面立即变为 `OTHER TAB TYPING` 并不能再输入 |
 | W23 | 尺寸 | 持有租约时点 `match size`，随后在板子执行 `stty size` | 返回与浏览器终端一致的行数和列数 |
 | W24 | 刷新移交 | 刷新持有租约的标签页 | 新页面自动重新获得 `WRITE`，不需要点接管 |
 | W25 | 全屏程序 | `--web-write` 下在板子运行 `top`，用方向键和 `q` 操作 | 按键正确，退出后 shell 正常 |
@@ -250,11 +250,23 @@ go build -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 | # | 测试点 | 操作 | 预期 |
 |---|---|---|---|
 | D01 | 列表与轮询 | 启动壳，另开 `ttypal client ... --headless` | 2 秒内出现会话；rx 随板子输出增长 |
-| D02 | 启动会话 | 填端口/波特率，勾选允许输入，start | 新会话出现，自动打开控制台；可输入 |
+| D02 | 启动会话 | 从下拉框选端口和波特率，勾选允许输入，start | 当前 launcher 标签变成该会话的控制台标签；可输入 |
 | D03 | 默认只读 | 不勾允许输入启动 | 控制台标题显示 READ-ONLY，键盘输入不到板子 |
-| D04 | 打开已有会话 | 对已有 `--web` 会话点 open | 原生窗口显示控制台和历史；再次点击复用窗口 |
-| D05 | 关闭列表即退出 | 关闭列表窗口（有/没有本壳启动的会话） | 无会话时直接退出；有会话时弹窗保留/停止/取消 |
-| D06 | 关闭终端窗口 | 关闭控制台窗口 | 只关视图，会话仍在列表且板子继续运行 |
+| D04 | 打开已有会话 | 对已有 `--web` 会话点 open | 新增（或聚焦）会话标签并显示控制台和历史，不再开原生窗口 |
+| D05 | 关闭主窗口即退出 | 关闭主窗口（有/没有本壳启动的会话） | 无会话时直接退出；有会话时弹窗保留/停止/取消 |
+| D06 | 关闭会话标签 | 关闭控制台标签 | 只关视图，会话仍在列表且板子继续运行 |
+| D16 | 多标签流程 | 启动后确认首个标签是 launcher；点 `+` 新建 launcher；配置并 start；再开一个会话 | 每次 start 只转换当前标签；多个会话标签同时存在，切换时控制台保持连接 |
+| D17 | 标签快捷键 | `Ctrl+T`、`Ctrl+W`、`Ctrl+Tab` | 新建 launcher、关闭当前标签、循环切换；关掉最后一个标签后自动出现新的 launcher 标签 |
+| D18 | 端口/波特率下拉 | 打开 launcher，展开 Port 和 Baud；插拔 USB 串口后点 refresh | Port 列出内核枚举的串口及 VID:PID；Baud 列出常用频率；refresh 后新增设备出现；custom… 可输入非列表值 |
+| D19 | 旧内核回退 | 用不支持 `ports-json` 的旧内核启动壳 | Port 自动变成文本框并提示核心不支持枚举；start 仍可用 |
+| D20 | 配对 | Pair 页粘贴完整 `ttypal://pair/...`（长邀请码）并导入 | 文本域能完整显示/换行邀请码；成功后提示 profile，Remote/Bridge 的 Connection 下拉出现新档案 |
+| D21 | 远程 attach | Remote 页选档案，刷新 catalog，选在线空闲平台/endpoint，Attach | 当前标签变成远程会话控制台；ro 模式时浏览器输入禁用 |
+| D22 | Bridge 发布 | Local 选串口/波特率，Bridge 页选档案/平台，填 endpoint，Start bridge | 当前标签变成该串口会话的控制台；relay 上能看到发布的 endpoint |
+| D23 | 日志目录默认值 | 打开 Advanced 页看 Log directory | 输入框中是内核实际默认路径（如 `/home/<user>/.local/state/ttypal/logs`），可直接选中复制；清空后仍回退到内核默认 |
+| D24 | 端口自动解析 | 打开 Local serial 页；有多个 USB 串口时看 Port 下拉和提示 | 默认显示具体端口而不是 `auto`；提示说明 auto 是否唯一；`auto` 选项标签显示解析结果或歧义原因 |
+| D25 | 键盘租约 | `--web-write` 会话在两个浏览器标签打开同一控制台 | 一个显示 `WRITE`，另一个显示 `OTHER TAB TYPING` + `take keyboard`；点击后租约切换 |
+| D26 | 结束后租约状态 | 控制台打开时从 Sessions 页 stop 会话 | 页面变红显示 `SESSION ENDED`；`OTHER TAB TYPING`/`take keyboard` 隐藏，不再出现点了没反应的按钮 |
+| D27 | 重新加载 | 会话仍存活时点会话页底部 `reload`；再 stop 后点一次 | 存活时重新取 `web-url` 并重连；stop 后显示 `Session ended` 并提示 reload 不能复活会话 |
 | D07 | 内核缺失/过旧 | `TTYPAL_BIN=/bin/false` 启动；或指向旧版 | 窗口仍打开，横幅显示可操作错误，start 禁用 |
 | D08 | 捆绑优先级 | `build/bin/` 放内核，`PATH` 放另一个版本 | 使用同目录内核；`TTYPAL_BIN` 可覆盖 |
 | D09 | 非 loopback 拒绝 | 手工把 discovery 的 `web` 改成非 loopback | open 失败，不开窗 |
@@ -263,8 +275,8 @@ go build -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 | D12 | AppImage 升级后 CLI | 移动/升级 AppImage 后再执行 `ttypal ls` | `~/.local/bin/ttypal` 仍可用且版本与新壳一致，skill 已刷新 |
 | D13 | 不安装 AI 选项 | 安装时只选 GUI | PATH 不变、不写 skill；桌面功能正常 |
 | D14 | 重复安装/卸载 | 重复执行 AI 安装，再卸载 | 幂等，无重复 PATH 项；卸载后无残留文件和 PATH 项 |
-| D15 | Windows 本地构建 | 按上面的 PowerShell 命令构建并启动 | 列表窗口正常打开；start → 控制台 → stop → 关闭列表退出全流程通过，无残留会话 |
+| D15 | Windows 本地构建 | 按上面的 PowerShell 命令构建并启动 | 主窗口正常打开；start → 控制台标签 → stop → 关闭主窗口退出全流程通过，无残留会话 |
 
 2026-12-09 已在 Windows 11（amd64、Go 1.27.4、WebView2）验证 D15，并顺带跑通
 D03/D05 的 Windows 变体：COM5 @ 115200，`go test ./...` 与 `TestLiveSession`
-通过；GUI 启动只读会话、打开控制台窗口（LIVE、READ-ONLY）、停止并关闭列表退出。
+通过；GUI 启动只读会话、打开控制台标签（LIVE、READ-ONLY）、停止并关闭主窗口退出。

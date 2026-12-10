@@ -55,6 +55,14 @@ func main() {
 		code = app.RunStatus(os.Args[2:], os.Stdout, os.Stderr)
 	case "ls":
 		code = app.RunList(os.Args[2:], os.Stdout, os.Stderr)
+	case "ports":
+		code = app.RunPorts(os.Args[2:], os.Stdout, os.Stderr)
+	case "defaults":
+		code = app.RunDefaults(os.Args[2:], os.Stdout, os.Stderr)
+	case "connections":
+		code = app.RunConnections(os.Args[2:], os.Stdout, os.Stderr)
+	case "endpoints":
+		code = app.RunEndpoints(os.Args[2:], os.Stdout, os.Stderr)
 	case "stop":
 		code = app.RunStop(os.Args[2:], os.Stdout, os.Stderr)
 	case "ctl":
@@ -87,6 +95,10 @@ Usage:
   ttypal tail [flags]     follow a running session's log
   ttypal status [flags]   show session/bridge status
   ttypal ls [flags]       list every live session (foreground and headless)
+  ttypal ports [flags]    list detected serial ports
+  ttypal defaults [flags] print runtime defaults (log directory)
+  ttypal connections      list relay connection profiles
+  ttypal endpoints        list relay platforms/endpoints for a profile
   ttypal stop [flags]     stop a running session
   ttypal ctl [flags] ...  control bridge/share on a running session
   ttypal web [flags]      serve a directory of running sessions' consoles

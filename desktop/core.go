@@ -160,12 +160,134 @@ func (c *Core) list(timeout time.Duration) ([]Session, error) {
 	return rows, nil
 }
 
-// StartRequest is the form submitted by the shell.
+// SerialPort is one row of `ttypal ports --json`. The USB metadata is
+// informational; `port` is what --port accepts.
+type SerialPort struct {
+	Name         string `json:"port"`
+	USB          bool   `json:"usb"`
+	VID          string `json:"vid,omitempty"`
+	PID          string `json:"pid,omitempty"`
+	SerialNumber string `json:"serial_number,omitempty"`
+	Product      string `json:"product,omitempty"`
+}
+
+// ports asks the core to enumerate serial ports, so the shell does not
+// duplicate platform-specific device discovery.
+func (c *Core) ports(timeout time.Duration) ([]SerialPort, error) {
+	out, errOut, err := c.run(timeout, "ports", "--json")
+	if err != nil {
+		msg := strings.TrimSpace(errOut)
+		if msg == "" {
+			msg = strings.TrimSpace(out)
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, errors.New(msg)
+	}
+	var rows []SerialPort
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		return nil, fmt.Errorf("ttypal ports --json: %w", err)
+	}
+	return rows, nil
+}
+
+// Defaults is one row of `ttypal defaults --json`. Paths are the values the
+// core uses when the matching flag is empty.
+type Defaults struct {
+	LogDir string `json:"log_dir"`
+}
+
+// ConnectionProfile is one relay profile from `ttypal connections --json`.
+type ConnectionProfile struct {
+	Name     string `json:"name"`
+	Relay    string `json:"relay"`
+	RelayURL string `json:"relay_url,omitempty"`
+}
+
+// Connections is the `ttypal connections --json` document.
+type Connections struct {
+	Default     string              `json:"default"`
+	Path        string              `json:"path"`
+	Connections []ConnectionProfile `json:"connections"`
+}
+
+// RemoteScope is one publish/consume scope from `ttypal endpoints --json`.
+type RemoteScope struct {
+	Platform  string   `json:"platform"`
+	Endpoints []string `json:"endpoints"`
+	Mode      string   `json:"mode,omitempty"`
+}
+
+// RemoteEndpoint is one endpoint advertised by the relay.
+type RemoteEndpoint struct {
+	ID       string `json:"endpoint_id"`
+	Online   bool   `json:"online"`
+	SerialOK bool   `json:"serial_ok"`
+	Busy     bool   `json:"busy"`
+}
+
+// RemotePlatform groups the endpoints of one platform.
+type RemotePlatform struct {
+	ID        string           `json:"platform_id"`
+	Endpoints []RemoteEndpoint `json:"endpoints"`
+}
+
+// Endpoints is the `ttypal endpoints --json` document.
+type Endpoints struct {
+	Connection string           `json:"connection"`
+	Credential string           `json:"credential,omitempty"`
+	Publish    []RemoteScope    `json:"publish,omitempty"`
+	Consume    []RemoteScope    `json:"consume,omitempty"`
+	Platforms  []RemotePlatform `json:"platforms"`
+}
+
+// PairRequest imports one ttypal://pair/... invite.
+type PairRequest struct {
+	Invite string `json:"invite"`
+	Force  bool   `json:"force,omitempty"`
+	Name   string `json:"name,omitempty"`
+}
+
+// PairResult is what `ttypal pair --json` reported.
+type PairResult struct {
+	Profile string `json:"profile"`
+	Relay   string `json:"relay"`
+	Config  string `json:"config"`
+	CA      string `json:"ca,omitempty"`
+}
+
+// StartRequest is the form submitted by the shell. Mode selects the client,
+// attach or bridge form; the remaining fields mirror the core flags exposed by
+// the launcher pages. Nil keeps the core default.
 type StartRequest struct {
+	// Mode is "client" (local serial), "attach" (remote endpoint) or "bridge"
+	// (local serial published to a relay). Empty means client.
+	Mode string `json:"mode,omitempty"`
+
 	Port    string `json:"port"`
 	Baud    int    `json:"baud"`
 	Session string `json:"session"`
 	Write   bool   `json:"write"`
+
+	Connection string `json:"connection,omitempty"`
+	Platform   string `json:"platform,omitempty"`
+	Endpoint   string `json:"endpoint,omitempty"`
+	RemoteMode string `json:"remote_mode,omitempty"`
+	Share      string `json:"share,omitempty"`
+
+	VID          string `json:"vid,omitempty"`
+	PID          string `json:"pid,omitempty"`
+	SerialNumber string `json:"serial_number,omitempty"`
+
+	LogDir        string  `json:"log_dir,omitempty"`
+	LogRotateMB   *int    `json:"log_rotate_mb,omitempty"`
+	LogKeep       *int    `json:"log_keep,omitempty"`
+	LogTimestamps *bool   `json:"log_timestamps,omitempty"`
+	LogTimeFormat string  `json:"log_time_format,omitempty"`
+	LastN         *uint64 `json:"last_n,omitempty"`
+	NoAPI         bool    `json:"no_api,omitempty"`
+	Duration      string  `json:"duration,omitempty"`
 }
 
 // StartResult is what the headless startup line reported.
@@ -180,23 +302,99 @@ type StartResult struct {
 // start launches a detached session with its own browser console.
 //
 // `--web 0` picks a free port, and the headless parent prints the concrete
-// `web=` URL once the child is ready, so the shell never guesses a port.
+// `web=` URL once the child is ready, so the shell never guesses a port. The
+// same startup contract covers client, attach and client --bridge.
 func (c *Core) start(req StartRequest) (StartResult, error) {
+	req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
+	if req.Mode == "" {
+		req.Mode = "client"
+	}
 	req.Port = strings.TrimSpace(req.Port)
 	req.Session = strings.TrimSpace(req.Session)
-	if req.Port == "" {
-		return StartResult{}, errors.New("port is required (for example /dev/ttyUSB0)")
+	req.Connection = strings.TrimSpace(req.Connection)
+	req.Platform = strings.TrimSpace(req.Platform)
+	req.Endpoint = strings.TrimSpace(req.Endpoint)
+	req.RemoteMode = strings.ToLower(strings.TrimSpace(req.RemoteMode))
+	req.Share = strings.ToLower(strings.TrimSpace(req.Share))
+
+	switch req.Mode {
+	case "client", "bridge":
+		if req.Port == "" {
+			req.Port = "auto"
+		}
+		if req.Baud <= 0 {
+			return StartResult{}, errors.New("baud must be positive")
+		}
+	case "attach":
+		if req.Connection == "" {
+			return StartResult{}, errors.New("a connection profile is required for attach")
+		}
+		if req.Platform == "" || req.Endpoint == "" {
+			return StartResult{}, errors.New("platform and endpoint are required for attach")
+		}
+		if req.RemoteMode == "" {
+			req.RemoteMode = "rw"
+		}
+		if req.RemoteMode != "rw" && req.RemoteMode != "ro" {
+			return StartResult{}, errors.New("attach mode must be rw or ro")
+		}
+		if req.Write && req.RemoteMode == "ro" {
+			return StartResult{}, errors.New("a read-only attach cannot allow browser typing")
+		}
+	default:
+		return StartResult{}, fmt.Errorf("unknown start mode %q", req.Mode)
 	}
-	if req.Baud <= 0 {
-		return StartResult{}, errors.New("baud must be positive")
+	if req.Mode == "bridge" {
+		if req.Connection == "" || req.Platform == "" || req.Endpoint == "" {
+			return StartResult{}, errors.New("connection, platform and endpoint are required for bridge")
+		}
+		if req.Share == "" {
+			req.Share = "rw"
+		}
+		if req.Share != "rw" && req.Share != "ro" {
+			return StartResult{}, errors.New("share mode must be rw or ro")
+		}
+	}
+	if req.LogRotateMB != nil && *req.LogRotateMB < 0 {
+		return StartResult{}, errors.New("log rotation size must not be negative")
+	}
+	if req.LogKeep != nil && *req.LogKeep < 0 {
+		return StartResult{}, errors.New("log keep count must not be negative")
+	}
+	if req.Duration != "" {
+		if _, err := time.ParseDuration(req.Duration); err != nil {
+			return StartResult{}, fmt.Errorf("duration: %w", err)
+		}
 	}
 
-	args := []string{
-		"client",
-		"--port", req.Port,
-		"--baud", strconv.Itoa(req.Baud),
-		"--headless",
-		"--web", "127.0.0.1:0",
+	var args []string
+	if req.Mode == "attach" {
+		args = []string{
+			"attach",
+			"--connection", req.Connection,
+			"--platform", req.Platform,
+			"--endpoint", req.Endpoint,
+			"--mode", req.RemoteMode,
+			"--headless",
+			"--web", "127.0.0.1:0",
+		}
+	} else {
+		args = []string{
+			"client",
+			"--port", req.Port,
+			"--baud", strconv.Itoa(req.Baud),
+			"--headless",
+			"--web", "127.0.0.1:0",
+		}
+		if req.Mode == "bridge" {
+			args = append(args,
+				"--bridge",
+				"--bridge-connection", req.Connection,
+				"--bridge-platform", req.Platform,
+				"--bridge-endpoint", req.Endpoint,
+				"--share", req.Share,
+			)
+		}
 	}
 	if req.Session != "" {
 		args = append(args, "--session", req.Session)
@@ -206,6 +404,42 @@ func (c *Core) start(req StartRequest) (StartResult, error) {
 			return StartResult{}, errors.New("this ttypal binary does not support --web-write")
 		}
 		args = append(args, "--web-write")
+	}
+	if req.Mode != "attach" {
+		if v := strings.TrimSpace(req.VID); v != "" {
+			args = append(args, "--vid", v)
+		}
+		if v := strings.TrimSpace(req.PID); v != "" {
+			args = append(args, "--pid", v)
+		}
+		if v := strings.TrimSpace(req.SerialNumber); v != "" {
+			args = append(args, "--serial", v)
+		}
+	}
+	if v := strings.TrimSpace(req.LogDir); v != "" {
+		args = append(args, "--log-dir", v)
+	}
+	if req.LogRotateMB != nil {
+		args = append(args, "--log-rotate-mb", strconv.Itoa(*req.LogRotateMB))
+	}
+	if req.LogKeep != nil {
+		args = append(args, "--log-keep", strconv.Itoa(*req.LogKeep))
+	}
+	if req.LogTimestamps != nil {
+		// Go's flag package accepts bool flags as --flag=value only.
+		args = append(args, fmt.Sprintf("--log-timestamps=%t", *req.LogTimestamps))
+	}
+	if v := strings.TrimSpace(req.LogTimeFormat); v != "" {
+		args = append(args, "--log-time-format", v)
+	}
+	if req.LastN != nil {
+		args = append(args, "--last-n", strconv.FormatUint(*req.LastN, 10))
+	}
+	if req.NoAPI {
+		args = append(args, "--no-api")
+	}
+	if req.Duration != "" {
+		args = append(args, "--duration", req.Duration)
 	}
 
 	out, errOut, err := c.run(30*time.Second, args...)
@@ -224,6 +458,85 @@ func (c *Core) start(req StartRequest) (StartResult, error) {
 		return StartResult{}, fmt.Errorf("ttypal started but reported no console URL: %s", strings.TrimSpace(out))
 	}
 	return res, nil
+}
+
+// defaults asks the core for the paths and values it uses when a flag is empty.
+func (c *Core) defaults(timeout time.Duration) (Defaults, error) {
+	out, errOut, err := c.run(timeout, "defaults", "--json")
+	if err != nil {
+		return Defaults{}, commandError("defaults", out, errOut, err)
+	}
+	var res Defaults
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return Defaults{}, fmt.Errorf("ttypal defaults --json: %w", err)
+	}
+	return res, nil
+}
+
+// connections lists the relay profiles imported by `ttypal pair`.
+func (c *Core) connections(timeout time.Duration) (Connections, error) {
+	out, errOut, err := c.run(timeout, "connections", "--json")
+	if err != nil {
+		return Connections{}, commandError("connections", out, errOut, err)
+	}
+	var res Connections
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return Connections{}, fmt.Errorf("ttypal connections --json: %w", err)
+	}
+	return res, nil
+}
+
+// endpoints asks the relay which platforms and endpoints the profile may use.
+func (c *Core) endpoints(connection string, timeout time.Duration) (Endpoints, error) {
+	args := []string{"endpoints", "--json"}
+	if connection = strings.TrimSpace(connection); connection != "" {
+		args = append(args, "--connection", connection)
+	}
+	out, errOut, err := c.run(timeout, args...)
+	if err != nil {
+		return Endpoints{}, commandError("endpoints", out, errOut, err)
+	}
+	var res Endpoints
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return Endpoints{}, fmt.Errorf("ttypal endpoints --json: %w", err)
+	}
+	return res, nil
+}
+
+// pair imports one invite into connections.toml.
+func (c *Core) pair(req PairRequest, timeout time.Duration) (PairResult, error) {
+	req.Invite = strings.TrimSpace(req.Invite)
+	if req.Invite == "" {
+		return PairResult{}, errors.New("an invite URL is required")
+	}
+	args := []string{"pair", "--json"}
+	if req.Force {
+		args = append(args, "--force")
+	}
+	if name := strings.TrimSpace(req.Name); name != "" {
+		args = append(args, "--name", name)
+	}
+	args = append(args, req.Invite)
+	out, errOut, err := c.run(timeout, args...)
+	if err != nil {
+		return PairResult{}, commandError("pair", out, errOut, err)
+	}
+	var res PairResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return PairResult{}, fmt.Errorf("ttypal pair --json: %w", err)
+	}
+	return res, nil
+}
+
+func commandError(command, stdout, stderr string, err error) error {
+	msg := strings.TrimSpace(stderr)
+	if msg == "" {
+		msg = strings.TrimSpace(stdout)
+	}
+	if msg == "" {
+		msg = err.Error()
+	}
+	return fmt.Errorf("ttypal %s: %s", command, msg)
 }
 
 // parseStartOutput reads the two lines printed by a headless start:

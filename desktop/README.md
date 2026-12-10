@@ -1,13 +1,19 @@
 # ttypal desktop (prototype)
 
-The desktop shell lists the running ttypal sessions, starts and stops them, and
-opens each session's browser console in a native window. It talks to the core
-only through the documented CLI/JSON interfaces, so the core stays pure Go and
-the native webview dependency (GTK/WebKit on Linux, WebView2 on Windows) lives
-here.
+The desktop shell is one native window with tabs. The first tab is a launcher
+with the same left-nav layout as the terminal launcher; starting a session turns
+that tab into its browser console, and the plus button opens another launcher
+tab. It talks to the core only through the documented CLI/JSON interfaces, so
+the core stays pure Go and the native webview dependency (GTK/WebKit on Linux,
+WebView2 on Windows) lives here.
 
 This is the M4 prototype. Packaging, signing, self-update and tray residency are
-deliberately out of scope; closing the list window quits the shell.
+deliberately out of scope; closing the main window quits the shell.
+
+The shell is pre-1.0: its core contract, capabilities and the remote wire
+protocol may change without notice. The capability checks and `protocol` match
+are there to detect mixed shell/core builds and to hide unsupported pages; they
+are not a compatibility promise. The compatibility policy starts at `1.0`.
 
 ## Requirements
 
@@ -77,7 +83,7 @@ probing error in the banner instead of a crash.
 # Use a checkout build while developing the shell
 TTYPAL_BIN=/path/to/ttypal ./desktop/build/bin/ttypal-desktop
 
-# Open a console directly (the list window is still shown)
+# Open a session console tab at startup
 ./desktop/build/bin/ttypal-desktop --open board
 ```
 
@@ -124,21 +130,65 @@ window → stop → quit flow all pass.
 
 ## Behaviour
 
-- The list refreshes from `ttypal ls --json` every 2 seconds.
+- The shell is one native window with a tab strip. The first tab is the
+  launcher; **+** opens another launcher tab. `Ctrl+T` opens a tab, `Ctrl+W`
+  closes the active one and `Ctrl+Tab` cycles.
+- The launcher mirrors the terminal launcher: a left nav with **Local serial**,
+  **Advanced** and **Sessions**, and the form on the right. Starting a session
+  converts the current tab into that session's console tab. Opening a live
+  session from the Sessions page adds or focuses a session tab.
+- The port is a dropdown filled from `ttypal ports --json` (with a refresh
+  button and a free-text **custom…** fallback), and baud is a dropdown of common
+  rates (1200–3000000) with a **custom…** entry. The initial selection is a
+  concrete detected port, not the opaque `auto`: a unique auto match is used
+  directly, otherwise the first USB port is selected and the hint explains the
+  ambiguity. The `auto` entry stays available and its label shows the resolved
+  port or why it cannot resolve. If the bundled core lacks the `ports-json`
+  capability, the port falls back to a free-text field.
+- The Advanced page fills **Log directory** with the real path from
+  `ttypal defaults --json`, so it can be copied into a file browser; clearing
+  it keeps the core default. If the capability is missing the field stays
+  empty.
+- **Remote** lists relay profiles from `ttypal connections --json`, asks the
+  relay for `ttypal endpoints --json`, keeps only online and idle endpoints, and
+  starts `ttypal attach --headless --web 127.0.0.1:0`.
+- **Bridge** lists the profile's publish platforms, takes an endpoint name (the
+  allowed patterns appear as a placeholder), and starts
+  `ttypal client --bridge --headless --web 127.0.0.1:0` with the serial port and
+  baud selected on **Local serial**.
+- **Pair** imports a `ttypal://pair/...` invite with `ttypal pair --json` and
+  refreshes the connection dropdowns. The invite field is a multi-line
+  textarea, so long invites are visible in full.
+- `connections-json`, `endpoints-json` and `pair-json` are optional like
+  `ports-json`: without them the relay pages show an actionable message and
+  local sessions keep working.
+- Optional **Advanced** fields map to the `client` flags for auto-selection
+  (`--vid`, `--pid`, `--serial`), logging (`--log-*`, `--last-n`) and runtime
+  (`--duration`, `--no-api`). Blank fields keep the core defaults.
+- The Sessions page refreshes from `ttypal ls --json` every 2 seconds.
 - `start` runs `ttypal client --headless --web 127.0.0.1:0` and reads the
   `web=` line, so the shell never guesses a port or a token.
-- Consoles are remote-URL Wails windows: the page keeps its own origin,
-  WebSocket and cookie. `open` asks `ttypal web-url` for a tokenized URL and
-  refuses anything that is not loopback.
+- A console is embedded in its tab as an iframe pointing at the session's
+  browser console. The page keeps its own origin, WebSocket and cookie;
+  `Console` asks `ttypal web-url` for a tokenized URL and refuses anything that
+  is not loopback.
 - New sessions are read-only unless **allow typing** is checked; that flag maps
   to `--web-write` and needs a core with the `web-write` capability.
-- Closing the list window quits the shell. If sessions started here are still
+- Closing a session tab only closes that view; the session keeps running. If
+  the last tab is closed, a fresh launcher tab takes its place.
+- **reload** re-queries `web-url` and reloads the iframe, so it reconnects while
+  the session process is alive (including after a console/WebSocket drop or a
+  session restart with the same name). If the session was stopped, reload shows
+  `Session ended` and cannot revive it; start a new session from a launcher tab.
+- Closing the main window quits the shell. If sessions started here are still
   running, a dialog offers *keep sessions & quit*, *stop sessions & quit* or
   *cancel*.
-- Closing a console window only closes that view; the session keeps running.
 
 Sessions started before the shell (or by `ttypal` directly) are listed but not
-marked as owned, and the quit dialog does not stop them.
+marked as owned, and the quit dialog does not stop them. A session started
+without `--web` has no browser console: the Sessions row shows `no console` and
+`open` is disabled. The shell cannot attach to an existing raw console; stop the
+session and restart it from the shell, or use `ttypal tail` / `ttypal send`.
 
 ## Packaging
 
@@ -163,9 +213,9 @@ sees the GUI and cannot run `ttypal ls/send/tail/ctl`.
 
 ```text
 desktop/
-  main.go        application, list window, --open
+  main.go        application, main window, --open
   core.go        core discovery, capability probe, CLI calls
-  manager.go     session ownership, windows, quit flow, JS service
-  frontend/      embedded list page (plain HTML/CSS/JS)
+  manager.go     session ownership, console URLs, quit flow, JS service
+  frontend/      embedded tabbed page (launcher + console tabs, plain HTML/CSS/JS)
   Makefile       bundled build targets
 ```

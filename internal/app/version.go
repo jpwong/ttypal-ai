@@ -18,12 +18,17 @@ import (
 // here only when the interface is documented in docs/manual.md and covered by a
 // test.
 var Capabilities = []string{
-	"ls-json",      // ttypal ls --json
-	"web",          // ttypal client/attach --web
-	"web-ready-fd", // --web-ready-fd N
-	"web-url",      // ttypal web-url
-	"web-write",    // --web-write (keyboard input + single-writer lease)
-	"web-dir",      // ttypal web (session directory)
+	"ls-json",          // ttypal ls --json
+	"ports-json",       // ttypal ports --json
+	"defaults-json",    // ttypal defaults --json
+	"connections-json", // ttypal connections --json
+	"endpoints-json",   // ttypal endpoints --json
+	"pair-json",        // ttypal pair --json
+	"web",              // ttypal client/attach --web
+	"web-ready-fd",     // --web-ready-fd N
+	"web-url",          // ttypal web-url
+	"web-write",        // --web-write (keyboard input + single-writer lease)
+	"web-dir",          // ttypal web (session directory)
 }
 
 // RunVersion implements `ttypal version`.

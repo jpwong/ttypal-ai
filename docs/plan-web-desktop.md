@@ -244,27 +244,29 @@ Chromium（agent-browser）。远端会话 `tester-01_ps25` 作为“无控制�
 
 ```text
 desktop/              独立 module, go 1.26, module .../ttypal-ai/desktop
-  main.go             application.New、列表窗口、--open
+  main.go             application.New、主窗口、--open
   core.go             exec ttypal、能力探测、ls/start/stop/web-url
-  manager.go          会话归属、终端窗口、退出流程、JS service
-  frontend/           列表窗口页面（嵌入的 HTML/CSS/JS）
+  manager.go          会话归属、控制台 URL、退出流程、JS service
+  frontend/           多标签页面（launcher + 控制台标签，嵌入的 HTML/CSS/JS）
   Makefile            捆绑构建（core + shell 同一目录）
 ```
 
 - **零 import 核心**：只走 `version --json`、`ls --json`、`web-url`，以及
   `client --headless --web 0` 启动行的 `web=` 地址。
-- 终端窗口是**远程 URL 窗口**（`http://127.0.0.1:<port>/?token=...`），不用绑定；列表窗口用 Wails 资源，通过 `Call.ByName` 调用 service。
-- 启动时探测能力：缺 `ls-json` / `web` / `web-url` 就提示版本过低，窗口仍会打开。
+- 主窗口用 Wails 资源；控制台以 iframe 嵌入会话标签页（`http://127.0.0.1:<port>/?token=...`），页面保留自己的 origin、WebSocket 和 cookie。
+- 启动时探测能力：缺 `ls-json` / `web` / `web-url` 就提示版本过低，窗口仍会打开；`ports-json` 缺失时端口下拉退化为文本框。
 - 内核查找顺序：`TTYPAL_BIN` → 壳旁边的 `ttypal`（捆绑发布）→ `PATH`。
 
 ### 功能
 
-1. 会话列表：`ttypal ls --json`，2 秒轮询；打开 / 停止（日志查看留待后续）。
-2. 启动新会话：端口、波特率，`--headless --web 127.0.0.1:0`，解析启动行；默认只读，勾选后才传 `--web-write`。
-3. 托盘：**原型不做**（已决定关窗即退出，不做常驻）；后续若需要常驻再议。
-4. 原生动作（配对导入、在浏览器打开、开机自启）：后续。
-5. 自更新：后续；本次先做“壳与内核同目录捆绑”并保留能力探测。
-6. 关闭列表窗口即退出；本壳启动的会话仍存活时，弹窗选择保留/停止/取消。
+1. 单窗口多标签：首个标签是 launcher；`+` 新建 launcher 标签；启动会话后当前标签转成该会话的控制台标签；点 `Sessions` 里的 open 新增/聚焦控制台标签。
+2. 会话列表：`ttypal ls --json`，2 秒轮询；打开 / 停止（日志查看留待后续）。
+3. 启动新会话：端口下拉来自 `ports --json`（可刷新、可 custom），波特率下拉列出常用频率（可 custom），`--headless --web 127.0.0.1:0`，解析启动行；默认只读，勾选后才传 `--web-write`；Advanced 页映射 auto-select、日志和运行时 flags。
+4. Relay 页面：Pair 用 `pair --json` 导入邀请并刷新档案；Remote 用 `connections --json` + `endpoints --json` 列出在线空闲 endpoint，启动 `attach --headless --web`；Bridge 用 publish 平台和 endpoint 名称启动 `client --bridge --headless --web`，串口/波特率复用 Local serial。
+5. 托盘：**原型不做**（已决定关窗即退出，不做常驻）；后续若需要常驻再议。
+6. 原生动作（在浏览器打开、开机自启）：后续；配对导入已做。
+7. 自更新：后续；本次先做“壳与内核同目录捆绑”并保留能力探测。
+8. 关闭主窗口即退出；本壳启动的会话仍存活时，弹窗选择保留/停止/取消；关闭会话标签只关视图。
 
 ### 打包
 
@@ -311,8 +313,8 @@ ttypal-desktop --uninstall-cli
 
 ### 验收
 
-- 关闭列表窗口即退出；本壳启动的会话仍存活时，询问保留还是停止。
-- 关闭终端窗口只关视图，会话继续跑。
+- 关闭主窗口即退出；本壳启动的会话仍存活时，询问保留还是停止。
+- 关闭会话标签只关视图，会话继续跑。
 - 壳启动时若 `ttypal` 不存在或过旧，给出可操作的提示。
 - 每种安装方式都提供“安装给 AI/命令行使用”的选项（见上），装完 CLI 在 PATH、skill 已刷新。
 - 更新后 `ttypal` 与壳版本一致（打包阶段）。
@@ -323,12 +325,12 @@ ttypal-desktop --uninstall-cli
 已实现：
 
 - `desktop/` 独立 module，Wails **v3.1.0**，Go 1.26；核心仍是 Go 1.22 的纯 Go 二进制。
-- 列表窗口：嵌入前端、2 秒轮询、启动/停止/打开控制台、能力与版本状态。
+- 主窗口：嵌入前端、标签栏、launcher（左导航 Local serial / Advanced / Sessions）、2 秒轮询、启动/停止/打开控制台、能力与版本状态。
 - 启动：`--headless --web 127.0.0.1:0`，解析 `web=` 行；默认只读，`allow typing` 才传 `--web-write`。
-- 终端窗口：远程 URL 窗口，令牌来自 `ttypal web-url`，非 loopback 地址拒绝。
-- 退出：关列表窗口即退出；本壳启动的会话弹窗选择保留/停止/取消；终端窗口关闭不影响会话。
+- 控制台标签：iframe 嵌入 `ttypal web-url` 的令牌 URL，非 loopback 地址拒绝。
+- 退出：关主窗口即退出；本壳启动的会话弹窗选择保留/停止/取消；会话标签关闭不影响会话。
 - 捆绑：`make -C desktop dev|build` 把 `ttypal` 和 `ttypal-desktop` 放进同一 `build/bin/`，壳优先用同目录内核。
-- `--open <session>` 可直接打开某个控制台（便于桌面集成和验证）。
+- `--open <session>` 可在启动时打开某个会话标签（便于桌面集成和验证）。
 
 验证：
 
@@ -348,7 +350,7 @@ M0 Wails 验证 ────────┴──────► M4 桌面壳（
 ```
 
 - M2 独立于 M4，可并行。
-- M4 的列表功能只依赖 M1 的契约，不依赖 M2；但**终端窗口是否可写**取决于 M2。
+- M4 的列表功能只依赖 M1 的契约，不依赖 M2；但**会话标签里的控制台是否可写**取决于 M2。
 - M3 已完成但可选使用；M4 仍自己实现列表，两者不互相依赖。
 
 ## 风险

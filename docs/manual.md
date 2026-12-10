@@ -15,6 +15,10 @@ ttypal send [flags] CMD send a command to a running session
 ttypal tail [flags]     follow a running session's log
 ttypal status [flags]   show session and bridge status
 ttypal ls [flags]       list every live session (foreground and headless)
+ttypal ports [flags]    list detected serial ports
+ttypal defaults [flags] print runtime defaults (log directory)
+ttypal connections      list relay connection profiles
+ttypal endpoints        list relay platforms/endpoints for a profile
 ttypal stop [flags]     stop a running session
 ttypal ctl [flags] ...  control bridge/share on a running session
 ttypal web [flags]      serve a directory of running sessions' consoles
@@ -213,10 +217,15 @@ ttypal client --port /dev/ttyUSB0 --baud 1500000 --web 127.0.0.1:7681 --web-writ
 ```
 
 One browser tab holds the keyboard lease at a time. The others show
-`OTHER TAB WRITES` and a `take over` button, and lose input the moment the lease
-moves. Closing or reloading the holder's tab hands the lease to the oldest
-waiting tab automatically, so a refresh does not leave you read-only. The lease
-only arbitrates browsers: `ttypal send` and the raw console still write directly.
+`OTHER TAB TYPING` and a `take keyboard` button, and lose input the moment the
+lease moves. Clicking `take keyboard` moves the lease to the current tab;
+closing or reloading the holder's tab hands it to the oldest waiting tab
+automatically, so a refresh does not leave you read-only. The lease only
+arbitrates browsers: `ttypal send` and the raw console still write directly.
+
+When the session ends, the page turns red, shows `SESSION ENDED`, and hides the
+lease chip and the `take keyboard` button. A stopped session never accepts
+input; a visible takeover button on a dead page would do nothing.
 
 Without `--web-write` the server refuses keyboard frames with `read_only`; hiding
 the button is not what protects the device.
@@ -370,17 +379,28 @@ not on `message`.
 ## Machine-readable interfaces
 
 Shells, agents and scripts should use these instead of parsing human output or
-startup logs. Everything here is additive: new fields and new capability names
-may appear, so a consumer ignores what it does not know.
+startup logs.
+
+> **Pre-1.0 policy.** ttypal is still `0.x`. Interfaces, JSON fields, capability
+> names and the remote wire protocol may change without notice; there is no
+> backward-compatibility promise yet. The compatibility policy starts with the
+> first `1.x` release.
+>
+> `protocol` is a hard wire-format version: a bridge, relay and attach built
+> from different protocol versions refuse to talk rather than adapt. That is
+> mismatch detection, not a compatibility guarantee. Within one release the
+> shell and core are built from the same tag.
 
 ### `ttypal version --json`
 
 ```json
 {
   "version": "0.10.0",
-  "protocol": 4,
+  "protocol": 1,
   "go": "go1.22.12",
-  "capabilities": ["ls-json", "web", "web-ready-fd", "web-url", "web-write", "web-dir"]
+  "capabilities": ["ls-json", "ports-json", "defaults-json", "connections-json",
+                   "endpoints-json", "pair-json", "web", "web-ready-fd",
+                   "web-url", "web-write", "web-dir"]
 }
 ```
 
@@ -390,6 +410,11 @@ need before using it. An older binary simply omits it.
 | Capability | Interface |
 |---|---|
 | `ls-json` | `ttypal ls --json` |
+| `ports-json` | `ttypal ports --json` |
+| `defaults-json` | `ttypal defaults --json` |
+| `connections-json` | `ttypal connections --json` |
+| `endpoints-json` | `ttypal endpoints --json` |
+| `pair-json` | `ttypal pair --json` |
 | `web` | `ttypal client` / `ttypal attach` `--web` |
 | `web-ready-fd` | `--web-ready-fd N` |
 | `web-url` | `ttypal web-url` |
@@ -402,6 +427,75 @@ An array of session objects with `session`, `port`, `baud`, `pid`, `started`,
 `socket`, `log`, `share`, `web`, `rx_seq` and `live`. `web` is the console root
 without its token, so the output stays safe to log; use `web-url` for an address
 that opens.
+
+### `ttypal ports --json`
+
+An array of serial ports detected by the OS, for launchers and GUI shells:
+
+```json
+[
+  {"port": "/dev/ttyUSB3", "usb": true, "vid": "1a86", "pid": "7523",
+   "serial_number": "58D6K12345", "product": "USB2.0-Serial"}
+]
+```
+
+`port` is the value accepted by `--port`. The USB metadata is informational and
+empty when the platform has no enumerator (macOS); `usb` is then false. Without
+`--json`, one device name is printed per line. An empty list is `[]`, not an
+error.
+
+### `ttypal defaults --json`
+
+The runtime defaults used when the matching flag is empty:
+
+```json
+{"log_dir": "/home/dev/.local/state/ttypal/logs"}
+```
+
+The path is platform-specific (`%LOCALAPPDATA%\ttypal\logs` on Windows,
+`~/Library/Logs/ttypal` on macOS, `$XDG_STATE_HOME/ttypal/logs` or
+`~/.local/state/ttypal/logs` on Linux). Without `--json`, the path is printed on
+one line for shells that want to open it directly.
+
+### `ttypal connections --json`
+
+The relay profiles imported by `pair`, for GUI dropdowns. Tokens and token
+files are never printed:
+
+```json
+{
+  "default": "lab",
+  "path": "/home/dev/.config/ttypal/connections.toml",
+  "connections": [
+    {"name": "lab", "relay": "lab-pc", "relay_url": "tls://relay.example:7443"}
+  ]
+}
+```
+
+Without `--json`, one profile name is printed per line. A missing file is an
+empty `connections` array, not an error.
+
+### `ttypal endpoints --json`
+
+Asks the selected profile's relay which platforms and endpoints it may use
+(`LIST_REQ` with the profile token):
+
+```json
+{
+  "connection": "lab",
+  "publish": [{"platform": "lab-pc", "endpoints": ["ps25", "bench-*"]}],
+  "consume": [{"platform": "lab-pc", "endpoints": ["sv15"]}],
+  "platforms": [
+    {"platform_id": "lab-pc", "endpoints": [
+      {"endpoint_id": "sv15", "online": true, "busy": false, "serial_ok": true}
+    ]}
+  ]
+}
+```
+
+`--connection NAME` selects a profile; without it the `default` profile is used.
+Without `--json`, one `platform/endpoint online=… busy=…` line is printed per
+platform endpoint.
 
 ### `ttypal web-url -S <session>`
 
@@ -455,6 +549,7 @@ ttypal relay invite --config /etc/ttypal/relay.toml --credential lab-pc
 ttypal pair 'ttypal://pair/...'
 ttypal pair --file invite.txt
 ttypal pair --name work --force 'ttypal://pair/...'
+ttypal pair --json 'ttypal://pair/...'   # profile, relay, config, ca
 ```
 
 `pair` writes `~/.config/ttypal/connections.toml` (Windows

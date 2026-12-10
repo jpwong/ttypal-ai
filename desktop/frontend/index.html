@@ -9,72 +9,378 @@
 <script src="/app.js" type="module"></script>
 </head>
 <body>
-<header>
-  <div class="brand">
+<header class="chrome">
+  <div class="brand" title="ttypal desktop">
     <span class="dot" id="dot"></span>
-    <h1>ttypal</h1>
-    <span class="sub" id="core">checking core…</span>
+    <span class="wordmark">ttypal</span>
   </div>
-  <div class="actions">
-    <span class="poll" id="poll">auto-refresh 2s</span>
-    <button class="tool" id="refresh" type="button">refresh</button>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Tabs"></div>
+  <button class="newtab" id="newtab" type="button" title="New tab (Ctrl+T)" aria-label="New tab">+</button>
+  <div class="core" id="core">
+    <span class="core-label" id="core-label">core…</span>
   </div>
 </header>
 
-<main>
-  <section id="banner" class="banner" hidden></section>
+<main id="panes"></main>
 
-  <section class="panel">
-    <div class="panel-head">
-      <h2>new session</h2>
-      <span class="hint">headless · browser console on a free port</span>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<template id="launcher-template">
+  <section class="pane launcher">
+    <aside class="side">
+      <p class="side-title">new session</p>
+      <nav class="side-nav" aria-label="Session setup">
+        <button type="button" class="nav-item" data-page="local">
+          <span class="nav-name">Local serial</span>
+          <span class="nav-sub">port, baud, name</span>
+        </button>
+        <button type="button" class="nav-item" data-page="remote">
+          <span class="nav-name">Remote</span>
+          <span class="nav-sub">attach through a relay</span>
+        </button>
+        <button type="button" class="nav-item" data-page="bridge">
+          <span class="nav-name">Bridge</span>
+          <span class="nav-sub">publish this serial port</span>
+        </button>
+        <button type="button" class="nav-item" data-page="pair">
+          <span class="nav-name">Pair</span>
+          <span class="nav-sub">import an invite</span>
+        </button>
+        <button type="button" class="nav-item" data-page="advanced">
+          <span class="nav-name">Advanced</span>
+          <span class="nav-sub">auto-select, logs, runtime</span>
+        </button>
+        <button type="button" class="nav-item" data-page="sessions">
+          <span class="nav-name">Sessions</span>
+          <span class="nav-sub">live on this host</span>
+        </button>
+      </nav>
+      <div class="side-foot">
+        <div class="side-core" data-core>core…</div>
+        <div class="side-caps" data-caps></div>
+        <div class="side-keys">ctrl+t new tab<br>ctrl+w close tab</div>
+      </div>
+    </aside>
+
+    <div class="page-wrap">
+      <div class="notice" data-notice hidden></div>
+
+      <section class="page" data-page-panel="local">
+        <div class="page-head">
+          <h2>Local serial</h2>
+          <p>Starts <code>ttypal client --headless</code> and turns this tab into the
+            session's browser console. The plus button opens another setup tab.</p>
+        </div>
+        <form class="form" data-form>
+          <div class="fields">
+            <div class="field grow">
+              <span class="field-head">Port
+                <button class="link" type="button" data-act="ports" title="Refresh detected ports">refresh</button>
+              </span>
+              <select data-field="port-select" aria-label="Port"></select>
+              <input data-field="port" aria-label="Custom port" spellcheck="false"
+                placeholder="/dev/ttyUSB3 or COM5" value="auto" hidden>
+              <span class="field-hint" data-port-hint></span>
+            </div>
+            <div class="field baud">
+              <span>Baud</span>
+              <select data-field="baud-select" aria-label="Baud">
+                <option value="1200">1200</option>
+                <option value="2400">2400</option>
+                <option value="4800">4800</option>
+                <option value="9600">9600</option>
+                <option value="19200">19200</option>
+                <option value="38400">38400</option>
+                <option value="57600">57600</option>
+                <option value="115200">115200</option>
+                <option value="230400">230400</option>
+                <option value="460800">460800</option>
+                <option value="921600">921600</option>
+                <option value="1000000">1000000</option>
+                <option value="1500000" selected>1500000</option>
+                <option value="2000000">2000000</option>
+                <option value="3000000">3000000</option>
+                <option value="__custom__">custom…</option>
+              </select>
+            </div>
+            <div class="field baud" data-baud-custom hidden>
+              <span>Custom baud</span>
+              <input data-field="baud" type="number" min="1" placeholder="250000">
+            </div>
+            <label class="field">
+              <span>Session</span>
+              <input data-field="session" spellcheck="false" placeholder="auto">
+            </label>
+          </div>
+          <label class="check">
+            <input data-field="write" type="checkbox">
+            <span>Allow typing from the browser console <em>--web-write</em></span>
+          </label>
+          <div class="form-foot">
+            <span class="form-msg" data-msg></span>
+            <button class="primary" type="submit" data-start>Start session</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="page" data-page-panel="remote" hidden>
+        <div class="page-head">
+          <h2>Remote</h2>
+          <p>Attaches to a relay endpoint and turns this tab into its console.
+            Select a profile, then use the endpoints the relay offers.</p>
+        </div>
+        <form class="form" data-form data-mode="attach">
+          <div class="fields">
+            <div class="field grow">
+              <span class="field-head">Connection
+                <button class="link" type="button" data-act="connections">refresh</button>
+              </span>
+              <select data-field="attach_connection" aria-label="Connection"></select>
+            </div>
+            <div class="field">
+              <span class="field-head">Platform
+                <button class="link" type="button" data-act="endpoints">refresh</button>
+              </span>
+              <select data-field="attach_platform" aria-label="Platform"></select>
+            </div>
+            <div class="field">
+              <span>Endpoint</span>
+              <select data-field="attach_endpoint" aria-label="Endpoint"></select>
+            </div>
+            <div class="field">
+              <span>Mode</span>
+              <select data-field="attach_mode" aria-label="Attach mode">
+                <option value="rw">rw</option>
+                <option value="ro">ro</option>
+              </select>
+            </div>
+            <label class="field">
+              <span>Session</span>
+              <input data-field="attach_session" spellcheck="false" placeholder="platform_endpoint">
+            </label>
+          </div>
+          <p class="hint-line" data-relay-hint></p>
+          <label class="check">
+            <input data-field="attach_write" type="checkbox">
+            <span>Allow typing from the browser console <em>rw mode only</em></span>
+          </label>
+          <p class="hint-line" data-msg-attach></p>
+          <div class="form-foot">
+            <span class="form-msg" data-msg></span>
+            <button class="primary" type="submit" data-start>Attach</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="page" data-page-panel="bridge" hidden>
+        <div class="page-head">
+          <h2>Bridge</h2>
+          <p>Publishes the serial port selected on <strong>Local serial</strong> to a relay.
+            The console tab still shows the local device.</p>
+        </div>
+        <form class="form" data-form data-mode="bridge">
+          <div class="fields">
+            <div class="field grow">
+              <span class="field-head">Connection
+                <button class="link" type="button" data-act="connections">refresh</button>
+              </span>
+              <select data-field="bridge_connection" aria-label="Connection"></select>
+            </div>
+            <div class="field">
+              <span class="field-head">Platform
+                <button class="link" type="button" data-act="endpoints">refresh</button>
+              </span>
+              <select data-field="bridge_platform" aria-label="Platform"></select>
+            </div>
+            <div class="field">
+              <span>Endpoint</span>
+              <input data-field="bridge_endpoint" placeholder="ps25" spellcheck="false">
+            </div>
+            <div class="field">
+              <span>Share</span>
+              <select data-field="share" aria-label="Share mode">
+                <option value="rw">rw</option>
+                <option value="ro">ro</option>
+              </select>
+            </div>
+            <label class="field">
+              <span>Session</span>
+              <input data-field="bridge_session" spellcheck="false" placeholder="auto">
+            </label>
+          </div>
+          <div class="serial-summary">
+            <span>Serial</span>
+            <b data-serial-port>auto</b>
+            <span data-serial-baud>1500000 baud</span>
+            <button class="link" type="button" data-page-link="local">change</button>
+          </div>
+          <p class="hint-line" data-relay-hint></p>
+          <label class="check">
+            <input data-field="bridge_write" type="checkbox">
+            <span>Allow typing from the browser console <em>--web-write</em></span>
+          </label>
+          <p class="hint-line" data-msg-bridge></p>
+          <div class="form-foot">
+            <span class="form-msg" data-msg></span>
+            <button class="primary" type="submit" data-start>Start bridge</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="page" data-page-panel="pair" hidden>
+        <div class="page-head">
+          <h2>Pair</h2>
+          <p>Imports a <code>ttypal://pair/...</code> invite into the user's
+            <code>connections.toml</code>, then refreshes the connection dropdowns.</p>
+        </div>
+        <form class="form" data-form data-mode="pair">
+          <div class="fields">
+            <label class="field grow">
+              <span>Invite</span>
+              <textarea data-field="invite" rows="4" placeholder="ttypal://pair/..." spellcheck="false"></textarea>
+            </label>
+          </div>
+          <div class="fields">
+            <label class="field">
+              <span>Profile name</span>
+              <input data-field="pair_name" placeholder="from invite" spellcheck="false">
+            </label>
+            <label class="check">
+              <input data-field="pair_force" type="checkbox">
+              <span>Overwrite an existing profile</span>
+            </label>
+          </div>
+          <p class="hint-line" data-relay-hint></p>
+          <div class="form-foot">
+            <span class="form-msg" data-msg></span>
+            <button class="primary" type="submit" data-pair>Import invite</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="page" data-page-panel="advanced" hidden>
+        <div class="page-head">
+          <h2>Advanced</h2>
+          <p>Optional flags for the next start. Port and baud come from
+            <strong>Local serial</strong> (and Bridge); blank fields keep the core default.</p>
+        </div>
+        <form class="form" data-form>
+          <fieldset>
+            <legend>Auto-select <em>when port is auto</em></legend>
+            <div class="fields">
+              <label class="field">
+                <span>VID</span>
+                <input data-field="vid" placeholder="1d6b" spellcheck="false">
+              </label>
+              <label class="field">
+                <span>PID</span>
+                <input data-field="pid" placeholder="0104" spellcheck="false">
+              </label>
+              <label class="field grow">
+                <span>Serial number</span>
+                <input data-field="serial_number" placeholder="any" spellcheck="false">
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Logging</legend>
+            <div class="fields">
+              <label class="field grow">
+                <span>Log directory</span>
+                <input data-field="log_dir" placeholder="log directory" spellcheck="false">
+              </label>
+              <label class="field">
+                <span>Rotate (MiB)</span>
+                <input data-field="log_rotate_mb" type="number" min="0" placeholder="10">
+              </label>
+              <label class="field">
+                <span>Keep</span>
+                <input data-field="log_keep" type="number" min="0" placeholder="5">
+              </label>
+              <label class="field">
+                <span>Timestamp format</span>
+                <input data-field="log_time_format" placeholder="2006-01-02 15:04:05.000" spellcheck="false">
+              </label>
+              <label class="field">
+                <span>Replay bytes</span>
+                <input data-field="last_n" type="number" min="0" placeholder="0">
+              </label>
+              <label class="check">
+                <input data-field="log_timestamps" type="checkbox" checked>
+                <span>Prefix log lines with timestamps</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Runtime</legend>
+            <div class="fields">
+              <label class="field">
+                <span>Duration</span>
+                <input data-field="duration" placeholder="0 or 30m" spellcheck="false">
+              </label>
+              <label class="check">
+                <input data-field="no_api" type="checkbox">
+                <span>Disable the local control API <em>--no-api</em></span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="form-foot">
+            <span class="form-msg" data-msg></span>
+            <button class="primary" type="submit" data-start>Start session</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="page" data-page-panel="sessions" hidden>
+        <div class="page-head">
+          <h2>Sessions <span class="hint" data-count>0 live</span></h2>
+          <p>Live sessions on this host, including ones started outside the shell.
+            Sessions started without <code>--web</code> have no console to embed.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>session</th><th>port</th><th>baud</th><th>rx</th>
+                <th>console</th><th>started</th><th></th>
+              </tr>
+            </thead>
+            <tbody data-rows></tbody>
+          </table>
+          <p class="empty" data-empty hidden>No live ttypal sessions.</p>
+        </div>
+      </section>
     </div>
-    <form id="start-form" autocomplete="off">
-      <label>port
-        <input id="port" name="port" placeholder="/dev/ttyUSB3" spellcheck="false" required>
-      </label>
-      <label>baud
-        <input id="baud" name="baud" type="number" min="1" value="1500000" required>
-      </label>
-      <label>session
-        <input id="session" name="session" placeholder="auto" spellcheck="false">
-      </label>
-      <label class="check" title="Without this the console is read-only">
-        <input id="write" type="checkbox">
-        allow typing
-      </label>
-      <label class="check">
-        <input id="open-after" type="checkbox" checked>
-        open console
-      </label>
-      <button class="primary" id="start" type="submit">start</button>
-    </form>
-    <p class="form-msg" id="form-msg" hidden></p>
   </section>
+</template>
 
-  <section class="panel">
-    <div class="panel-head">
-      <h2>sessions</h2>
-      <span class="hint" id="count">0 live</span>
+<template id="session-template">
+  <section class="pane session">
+    <div class="frame">
+      <iframe data-frame src="about:blank"></iframe>
+      <div class="overlay" data-loading>
+        <span class="spinner"></span>
+        <span data-loading-text>opening console…</span>
+      </div>
+      <div class="overlay error" data-error hidden>
+        <p class="overlay-title" data-error-title>Console unavailable</p>
+        <p class="overlay-text" data-error-text></p>
+        <button class="primary" type="button" data-act="retry">Retry</button>
+      </div>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>session</th><th>port</th><th>baud</th><th>rx</th>
-            <th>console</th><th>started</th><th></th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-      <p class="empty" id="empty" hidden>No live ttypal sessions.</p>
-    </div>
+    <footer class="session-bar">
+      <span class="dot" data-dot></span>
+      <span class="sname" data-name></span>
+      <span class="sstate" data-state>connecting…</span>
+      <span class="spacer"></span>
+      <button class="tool" type="button" data-act="reload" title="Reload the console; reconnects while the session is still running">reload</button>
+      <button class="tool" type="button" data-act="stop">stop session</button>
+    </footer>
   </section>
-</main>
+</template>
 
-<footer>
-  Closing this window quits ttypal desktop. Sessions it started keep running
-  unless you choose to stop them.
-</footer>
 </body>
 </html>

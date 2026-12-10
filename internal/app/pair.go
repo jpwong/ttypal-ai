@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ func RunPair(args []string, stdout, stderr io.Writer) int {
 		name            = fs.String("name", "", "override the profile name from the invite")
 		force           = fs.Bool("force", false, "overwrite an existing connection with the same name")
 		connectionsPath = fs.String("connections", "", "path to connections.toml")
+		asJSON          = fs.Bool("json", false, "print the imported profile as JSON")
 	)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -55,6 +57,17 @@ func RunPair(args []string, stdout, stderr io.Writer) int {
 		path, _ = connections.Path()
 	}
 
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(struct {
+			Profile string `json:"profile"`
+			Relay   string `json:"relay"`
+			Config  string `json:"config"`
+			CA      string `json:"ca,omitempty"`
+		}{Profile: profile, Relay: inv.Relay, Config: path, CA: caFile})
+		return 0
+	}
 	fmt.Fprintf(stdout, "paired %s -> %s\n", profile, inv.Relay)
 	fmt.Fprintf(stdout, "config: %s\n", path)
 	if caFile != "" {

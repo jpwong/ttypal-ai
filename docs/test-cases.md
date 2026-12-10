@@ -232,7 +232,19 @@ bridge/relay 配置。
 | `TestWebURLNoToken` | `--no-token` 只输出裸 URL |
 | `TestWebURLWithoutConsoleExplainsTheFlag` | 会话没有 `--web` 时退出 1 并提示加 `--web` |
 | `TestListJSONExposesWebWithoutToken` | `ls --json` 带 `web`，且绝不输出 token |
-| `TestVersionJSONListsCapabilities` | `version --json` 的字段和 capabilities 列表 |
+| `TestVersionJSONListsCapabilities` | `version --json` 的字段和 capabilities 列表（含 `ports-json`、`defaults-json`） |
+| `TestRunPortsJSON` | `ports --json` 输出设备名和 USB 元数据 |
+| `TestRunPortsText` | 默认输出一行一个设备名 |
+| `TestRunPortsEmptyListIsArray` | 没有串口时输出 `[]` 而不是 null |
+| `TestRunPortsError` | 枚举失败退出 1 并说明原因 |
+| `TestRunDefaultsJSON` | `defaults --json` 输出与 `defaultLogDir()` 一致 |
+| `TestRunDefaultsText` | 默认输出一行 log 目录路径 |
+| `TestRunConnectionsJSON` | `connections --json` 输出 default/path/relay，且不泄漏 token |
+| `TestRunConnectionsText` | 默认输出一行一个 profile 名称 |
+| `TestRunConnectionsEmpty` | 没有 connections.toml 时输出空数组 |
+| `TestRunEndpointsJSON` | 解析 profile 并输出 relay catalog，token 不落 JSON |
+| `TestRunEndpointsTextAndErrors` | 文本输出、relay 错误、未知 profile |
+| `TestRunPairJSON` | `pair --json` 输出 profile/relay/config，且不泄漏 token |
 | `TestRunRelayInviteFromCredentialsDir` | `relay invite` 能读到 credentials_dir 里的凭证 |
 | `TestRelayCredentialAddListRevoke` | 新增/列出/吊销凭证，文件 0600，列表不输出 token |
 | `TestRelayCredentialAddValidation` | 缺 scope、publish 带 mode、非法名称 |
@@ -317,7 +329,7 @@ bridge/relay 配置。
 
 ## desktop（独立 module）
 
-桌面壳原型：Wails v3 列表窗口 + 远程 URL 控制台窗口。在 `desktop/` 下运行：
+桌面壳原型：Wails v3 单窗口多标签（launcher 标签 + iframe 控制台标签）。在 `desktop/` 下运行：
 
 ```bash
 # Linux/macOS：purego 标签，无需显示
@@ -337,11 +349,18 @@ loopback 判定照常运行。
 | `TestParseStartOutput` | 解析 headless 启动行的 session/pid/port/log 和独立 `web=` 行 |
 | `TestProbeCore` | 通过 `TTYPAL_BIN` 找到内核，读取版本、协议和能力 |
 | `TestProbeCoreRejectsOldBinary` | 缺少 `web-url` 的旧内核被拒绝并给出原因 |
-| `TestCoreListStartStopAndConsoleURL` | `ls --json` 解析、start 参数（`--headless --web 0 --web-write`）、`web-url`、stop |
+| `TestCoreListStartStopAndConsoleURL` | `ls --json` / `ports --json` / `defaults --json` 解析、start 参数（`--headless --web 0 --web-write`）、`web-url`、stop |
 | `TestCoreStartReadOnlySkipsWebWrite` | 只读启动不传 `--web-write` |
+| `TestCoreStartAdvancedFlags` | Advanced 页字段映射到 `--vid/--pid/--serial/--log-*/--last-n/--no-api/--duration` |
+| `TestCoreStartAttach` | attach 参数（connection/platform/endpoint/mode），不传串口 flags |
+| `TestCoreStartAttachRejectsWriteWhenReadOnly` | ro attach 拒绝浏览器写 |
+| `TestCoreStartBridge` | `client --bridge --bridge-* --share` 参数 |
+| `TestCoreStartRejectsUnknownMode` | 未知 mode 在启动前被拒绝 |
+| `TestCoreConnectionsEndpointsPair` | `connections --json` / `endpoints --json` / `pair --json` 解析 |
+| `TestCoreStartRejectsBadDuration` | 非法 duration 在启动前被拒绝 |
 | `TestCoreStartRejectsWriteWithoutCapability` | 内核没有 `web-write` 时拒绝可写启动 |
-| `TestConsoleURLRejectsRemoteAddress` | `web-url` 返回非 loopback 地址时拒绝开窗 |
+| `TestConsoleURLRejectsRemoteAddress` | `web-url` 返回非 loopback 地址时拒绝嵌入 |
 | `TestIsLoopbackHost` | localhost/127.0.0.1/::1 判定 |
-| `TestManagerTracksOwnedSessions` | 只列出 live；启动后标记 owned；停止后从 owned 移除；`ownedLive` 取交集 |
-| `TestManagerWithoutCore` | 找不到内核时 status/list/start 都返回可读错误，窗口不崩 |
+| `TestManagerTracksOwnedSessions` | 只列出 live；启动后标记 owned；`Console` / `Ports` / `Defaults` / `Connections` / `Endpoints` / `Pair` 返回内核结果；停止后从 owned 移除；`ownedLive` 取交集 |
+| `TestManagerWithoutCore` | 找不到内核时 status/list/start/Console/Ports/Defaults/Connections/Endpoints/Pair 都返回可读错误，窗口不崩 |
 | `TestLiveSession`（`integration` tag） | 真串口：真实 start/list/web-url/stop（Linux 用 `TTYPAL_TEST_PORT=/dev/ttyUSB3`，Windows 用 `COM5`） |
