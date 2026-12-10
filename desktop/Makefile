@@ -13,8 +13,10 @@ core:
 	cd .. && $(GO) build -o desktop/$(BIN)/ttypal ./$(CORE)
 
 # Release build: GTK4 + WebKitGTK 6.0 (cgo). Baseline Ubuntu 24.04+.
+# The symbols and DWARF tables are what make an unstripped build ~40% larger;
+# releases ship stripped.
 build: core
-	CGO_ENABLED=1 $(GO) build -trimpath -o $(BIN)/ttypal-desktop .
+	CGO_ENABLED=1 $(GO) build -trimpath -ldflags "-s -w" -o $(BIN)/ttypal-desktop .
 
 # Local build for hosts that only ship GTK3 + WebKit2GTK 4.1. Wails' purego
 # backend needs no cgo and no development headers at build time.
