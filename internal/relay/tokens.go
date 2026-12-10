@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -108,9 +109,13 @@ func (m *tokenMerger) addDir(dir string) error {
 	if err != nil {
 		return fmt.Errorf("relay: credentials dir %s: %w", dir, err)
 	}
-	if info, err := os.Stat(dir); err == nil && info.Mode().Perm()&0o077 != 0 {
-		m.warnings = append(m.warnings,
-			fmt.Sprintf("credentials dir %s is readable by group/other; it should be 0700", dir))
+	// Windows does not expose Unix permission bits; every file reads as
+	// world-readable there, so the mode warnings would always fire.
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(dir); err == nil && info.Mode().Perm()&0o077 != 0 {
+			m.warnings = append(m.warnings,
+				fmt.Sprintf("credentials dir %s is readable by group/other; it should be 0700", dir))
+		}
 	}
 	for _, entry := range entries {
 		name := entry.Name()
@@ -128,7 +133,7 @@ func (m *tokenMerger) addDir(dir string) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("relay: credentials file %s is not a regular file", file)
 		}
-		if info.Mode().Perm()&0o077 != 0 {
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 			m.warnings = append(m.warnings,
 				fmt.Sprintf("credentials file %s is readable by group/other; it must be 0600", file))
 		}

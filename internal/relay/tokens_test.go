@@ -3,6 +3,7 @@ package relay
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -138,6 +139,9 @@ func TestLoadCredentialsDirRejectsSymlink(t *testing.T) {
 }
 
 func TestLoadCredentialsDirWarnsOnMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not expose Unix permission bits")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bob.toml")
 	writeTomlFile(t, path, bobCredential)
