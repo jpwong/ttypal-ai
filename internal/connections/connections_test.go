@@ -102,11 +102,12 @@ func TestResolveUnknown(t *testing.T) {
 
 func TestInviteRoundTrip(t *testing.T) {
 	inv := Invite{
-		Version: 1,
-		Name:    "lab-pc",
-		Relay:   "tls://relay.example:7443",
-		CAPEM:   "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n",
-		Token:   "secret",
+		Version:  1,
+		Name:     "lab-pc",
+		Relay:    "tls://relay.example:7443",
+		CAPEM:    "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n",
+		Token:    "secret",
+		Platform: "lab-pc",
 	}
 	encoded, err := inv.Encode()
 	if err != nil {
@@ -128,6 +129,9 @@ func TestInviteRoundTrip(t *testing.T) {
 	if _, err := DecodeInvite(`{"v":1,"name":"x","relay":"tcp://relay:1","token":"t"}`); err == nil {
 		t.Fatal("want tls-only error")
 	}
+	if _, err := DecodeInvite(`{"v":1,"name":"x","relay":"tls://relay:1","token":"t","platform":"bad/name"}`); err == nil {
+		t.Fatal("want invalid platform error")
+	}
 }
 
 func TestUpsertDefaults(t *testing.T) {
@@ -142,11 +146,12 @@ func TestImportInvite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "connections.toml")
 	inv := Invite{
-		Version: 1,
-		Name:    "tester",
-		Relay:   "tls://relay.example:7443",
-		CAPEM:   "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
-		Token:   "secret",
+		Version:  1,
+		Name:     "tester",
+		Relay:    "tls://relay.example:7443",
+		CAPEM:    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+		Token:    "secret",
+		Platform: "huang-laptop",
 	}
 	raw, err := inv.Encode()
 	if err != nil {
@@ -168,6 +173,16 @@ func TestImportInvite(t *testing.T) {
 	}
 	if doc.Connections["tester"].Token != "secret" || doc.Relays["tester"].CAFile != caFile {
 		t.Fatalf("doc = %+v", doc)
+	}
+	if got := doc.Connections["tester"].Platform; got != "huang-laptop" {
+		t.Fatalf("profile platform = %q, want huang-laptop", got)
+	}
+	resolved, err := doc.Resolve("tester", "", "", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Platform != "huang-laptop" {
+		t.Fatalf("resolved platform = %q", resolved.Platform)
 	}
 	if _, _, err := Import(path, raw, "", false); err == nil {
 		t.Fatal("duplicate import without overwrite must fail")

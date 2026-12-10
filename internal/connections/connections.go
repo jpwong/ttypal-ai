@@ -40,11 +40,16 @@ type Connection struct {
 	Token     string `toml:"token,omitempty"`
 	TokenEnv  string `toml:"token_env,omitempty"`
 	TokenFile string `toml:"token_file,omitempty"`
+	// Platform is the default platform id for a bridge started from this
+	// profile. Pairing fills it from the invite, so the tester does not have to
+	// repeat the platform name on the command line.
+	Platform string `toml:"platform,omitempty"`
 }
 
 // Resolved is the effective settings for one command.
 type Resolved struct {
 	Name       string
+	Platform   string
 	URL        string
 	CAFile     string
 	CAPEM      string
@@ -146,6 +151,7 @@ func (f File) Resolve(name, token, relayURL, caFile, serverName string, insecure
 	}
 	return Resolved{
 		Name:       name,
+		Platform:   conn.Platform,
 		URL:        relayURL,
 		CAFile:     caFile,
 		CAPEM:      relay.CAPEM,
@@ -238,8 +244,9 @@ func ImportInvite(path string, inv Invite, overwrite bool) (profile, caFile stri
 		URL:    inv.Relay,
 		CAFile: caFile,
 	}, Connection{
-		Relay: inv.Name,
-		Token: inv.Token,
+		Relay:    inv.Name,
+		Token:    inv.Token,
+		Platform: strings.TrimSpace(inv.Platform),
 	})
 	if err := Save(path, doc); err != nil {
 		return "", "", err

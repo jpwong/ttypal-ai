@@ -542,8 +542,9 @@ file as a secret: the token grants read access to the serial console.
 
 ## Pairing
 
-An invite contains only the relay URL, a CA bundle, a credential token and a
-profile name. Permissions stay on the relay.
+An invite contains the relay URL, a CA bundle, a credential token, a profile
+name and — when the credential publishes under a single platform — that platform
+id. Permissions stay on the relay.
 
 ```bash
 # On the relay host: print one invite for a credential in tokens.toml
@@ -570,6 +571,14 @@ After pairing, a profile only needs the command:
 ttypal bridge lab-pc --endpoint sv15
 ttypal attach lab-pc/sv15
 ```
+
+`pair` stores the invite's platform in the profile, so
+`ttypal bridge <profile> --endpoint <name>` publishes under the right platform
+without repeating it. Platform precedence is `--platform`, then an explicit
+`platform/endpoint` argument, then the profile, then the connection name (the
+last one keeps older invites working). `ttypal relay invite --platform <id>`
+overrides what the invite embeds; without it the invite uses the credential's
+publish platform when that is unambiguous.
 
 One invite works for both commands if the relay credential has both publish and
 consume scopes. It carries no role and no endpoint list.
@@ -677,6 +686,18 @@ new handshakes only, so issuing or revoking a credential does not drop live
 bridge/attach sessions. A reload that fails validation keeps the previous
 table and the process stays up. Run the commands as the relay user (`ttypal`)
 so the relay can read the files.
+
+A consume scope may use `platform = "*"` to match every platform on the relay,
+which is how a single credential covers endpoints published by many machines:
+
+```bash
+ttypal relay credential add --config /etc/ttypal/relay.toml \
+  --name portal-client --consume '*/*@rw'
+```
+
+Publish scopes must name a concrete platform. A publish wildcard is rejected on
+load, because one credential claiming every platform would defeat per-machine
+isolation.
 
 The relay enforces credential publish/consume scopes, one bridge and one client
 per endpoint, a write lease with expiry, replay orchestration, control-frame

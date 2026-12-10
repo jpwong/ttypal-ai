@@ -27,6 +27,7 @@ func RunRelayInvite(args []string, stdout, stderr io.Writer) int {
 		credentialsDir = fs.String("credentials-dir", "", "override credentials directory")
 		certFile       = fs.String("cert", "", "override TLS certificate path")
 		caFile         = fs.String("ca", "", "CA bundle to embed (default: server.ca_file or TLS certificate)")
+		platform       = fs.String("platform", "", "platform id to embed (default: the credential's only publish platform)")
 		outPath        = fs.String("out", "", "write the invite to this file instead of stdout")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -95,11 +96,12 @@ func RunRelayInvite(args []string, stdout, stderr io.Writer) int {
 	}
 
 	invite, err := connections.Invite{
-		Version: 1,
-		Name:    *credential,
-		Relay:   publicURL,
-		CAPEM:   string(certPEM),
-		Token:   cred.Token,
+		Version:  1,
+		Name:     *credential,
+		Relay:    publicURL,
+		CAPEM:    string(certPEM),
+		Token:    cred.Token,
+		Platform: invitePlatform(*platform, cred),
 	}.Encode()
 	if err != nil {
 		fmt.Fprintf(stderr, "ttypal relay invite: %v\n", err)
@@ -115,4 +117,26 @@ func RunRelayInvite(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, invite)
 	return 0
+}
+
+// invitePlatform picks the platform id embedded in an invite. An explicit
+// --platform wins; otherwise a credential with exactly one publish platform
+// implies it, which is how a per-machine tester credential pairs without the
+// tester repeating the name.
+func invitePlatform(flag string, cred relay.Credential) string {
+	if value := strings.TrimSpace(flag); value != "" {
+		return value
+	}
+	found := ""
+	for _, scope := range cred.Publish {
+		platform := strings.TrimSpace(scope.Platform)
+		if platform == "" || platform == relay.WildcardPlatform {
+			continue
+		}
+		if found != "" && found != platform {
+			return ""
+		}
+		found = platform
+	}
+	return found
 }

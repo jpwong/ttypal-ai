@@ -61,17 +61,21 @@ func RunPair(args []string, stdout, stderr io.Writer) int {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(struct {
-			Profile string `json:"profile"`
-			Relay   string `json:"relay"`
-			Config  string `json:"config"`
-			CA      string `json:"ca,omitempty"`
-		}{Profile: profile, Relay: inv.Relay, Config: path, CA: caFile})
+			Profile  string `json:"profile"`
+			Relay    string `json:"relay"`
+			Config   string `json:"config"`
+			CA       string `json:"ca,omitempty"`
+			Platform string `json:"platform,omitempty"`
+		}{Profile: profile, Relay: inv.Relay, Config: path, CA: caFile, Platform: inv.Platform})
 		return 0
 	}
 	fmt.Fprintf(stdout, "paired %s -> %s\n", profile, inv.Relay)
 	fmt.Fprintf(stdout, "config: %s\n", path)
 	if caFile != "" {
 		fmt.Fprintf(stdout, "ca: %s\n", caFile)
+	}
+	if inv.Platform != "" {
+		fmt.Fprintf(stdout, "platform: %s\n", inv.Platform)
 	}
 	fmt.Fprintf(stdout, "next: ttypal bridge %s --endpoint <name>\n", profile)
 	fmt.Fprintf(stdout, "      ttypal attach %s/<name>\n", profile)

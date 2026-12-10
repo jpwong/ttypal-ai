@@ -22,6 +22,10 @@ type Invite struct {
 	Relay   string `json:"relay"`
 	CAPEM   string `json:"ca_pem,omitempty"`
 	Token   string `json:"token"`
+	// Platform is the platform id the bridge should publish under. It is
+	// optional so older invites keep decoding, and it grants no permission:
+	// the relay still checks the credential's publish scope.
+	Platform string `json:"platform,omitempty"`
 }
 
 // Encode returns the ttypal://pair/... URL form.
@@ -70,6 +74,9 @@ func DecodeInvite(s string) (Invite, error) {
 	}
 	if strings.TrimSpace(inv.Token) == "" {
 		return inv, fmt.Errorf("pair: invite token is required")
+	}
+	if platform := strings.TrimSpace(inv.Platform); platform != "" && !protocol.ValidName(platform) {
+		return inv, fmt.Errorf("pair: invite platform %q is invalid", platform)
 	}
 	return inv, nil
 }

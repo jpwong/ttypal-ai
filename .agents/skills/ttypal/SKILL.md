@@ -285,6 +285,7 @@ ttypal connections --json
 ttypal endpoints --connection lab-pc --json
 
 # Publish one endpoint (one process per serial port)
+# The platform comes from the invite, so the profile name is enough.
 ttypal bridge lab-pc --endpoint sv15
 
 # Attach from another machine
@@ -295,7 +296,9 @@ Permissions live in the relay's credential sources: `auth.tokens_file`
 (`tokens.toml`) and/or `auth.credentials_dir` (one file per credential). A
 credential may publish (`bridge`), consume (`attach`), or both. Invites carry no
 permissions and no endpoint list. Endpoint names are chosen by the bridge and
-need not be pre-registered on the relay.
+need not be pre-registered on the relay. A consume scope may use
+`platform = "*"` to match every platform on the relay; publish scopes must name
+a concrete platform.
 
 Add or revoke a credential without dropping live sessions:
 

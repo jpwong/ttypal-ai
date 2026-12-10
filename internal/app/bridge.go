@@ -116,14 +116,9 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 				if connName == "" {
 					connName = arg
 				}
-				if *platformID == "" {
-					cfg.Platform.ID = arg
-				}
 			}
 		}
-		if cfg.Platform.ID == "" && *connection != "" {
-			cfg.Platform.ID = *connection
-		}
+		connPlatform := ""
 		if connName != "" && (*connection != "" || *relayURL == "") {
 			doc, err := connections.Load(*connPath)
 			if err != nil {
@@ -133,6 +128,7 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 				if err != nil {
 					cfgErr = err
 				} else {
+					connPlatform = res.Platform
 					cfg.Relay.URL = res.URL
 					if res.Token != "" {
 						cfg.Relay.Token = res.Token
@@ -142,6 +138,16 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 					cfg.Relay.ServerName = res.ServerName
 					cfg.Relay.Insecure = res.Insecure
 				}
+			}
+		}
+		if cfg.Platform.ID == "" {
+			// The profile carries the platform from its invite. The connection
+			// name is only a fallback for invites minted before that field
+			// existed, or for profiles written by hand.
+			if connPlatform != "" {
+				cfg.Platform.ID = connPlatform
+			} else if connName != "" {
+				cfg.Platform.ID = connName
 			}
 		}
 		if cfgErr == nil {

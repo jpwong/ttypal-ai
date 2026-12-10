@@ -151,6 +151,8 @@ relay 的鉴权、ACL、租约、转发和限流。
 | `TestBusySecondClient` | 单客户端占用时返回 busy |
 | `TestAuthAndOfflineErrors` | 错误 token / 离线 endpoint |
 | `TestPublishScopeDenied` | 只有 consume 权限的凭证不能 bridge |
+| `TestConsumeWildcardPlatform` | consume scope 用 `platform = "*"` 匹配任意平台，只读模式仍生效，且不授予 publish |
+| `TestPublishRejectsWildcardPlatform` | publish scope 的平台写 `*` 时加载报错，避免一个凭证冒充任意平台 |
 | `TestConsumeScopeDenied` | 没有 consume 权限的凭证不能 attach |
 | `TestUnknownEndpointIsOffline` | 自由命名下未知 endpoint 返回 offline |
 | `TestListEndpoints` / `TestListFiltersByScope` | LIST 按平台分组并按权限过滤 |
@@ -210,9 +212,9 @@ bridge/relay 配置。
 | `TestResolvePrecedence` | flag > profile，CA `~` 展开 |
 | `TestResolveTokenFile` | token_file 读取并去除空白 |
 | `TestResolveUnknown` | 未知档案/默认档案报错 |
-| `TestInviteRoundTrip` | 邀请码编码/解码和 TLS 校验 |
+| `TestInviteRoundTrip` | 邀请码编码/解码（含 `platform` 字段）、TLS 校验、非法平台名被拒 |
 | `TestUpsertDefaults` | pair 写入时补 default |
-| `TestImportInvite` | 导入邀请码、重复覆盖、profile 列表排序 |
+| `TestImportInvite` | 导入邀请码、重复覆盖、profile 列表排序；邀请码的 `platform` 写入 profile 并由 `Resolve` 带出 |
 | `TestCAFilePathIsExpanded` | CA 路径展开 |
 
 ## internal/app
@@ -246,6 +248,9 @@ bridge/relay 配置。
 | `TestRunEndpointsTextAndErrors` | 文本输出、relay 错误、未知 profile |
 | `TestRunPairJSON` | `pair --json` 输出 profile/relay/config，且不泄漏 token |
 | `TestRunRelayInviteFromCredentialsDir` | `relay invite` 能读到 credentials_dir 里的凭证 |
+| `TestRunRelayInvitePlatform` | `relay invite` 从唯一的 publish 平台推断 `platform`；`--platform` 覆盖；多个平台时不猜测 |
+| `TestBridgePlatformPrecedence` | bridge 平台优先级：`--platform` > `平台/端点` 参数 > profile > 连接名 |
+| `TestBridgePlatformFallsBackToConnectionName` | 老邀请码（profile 无 platform）仍按连接名取平台 |
 | `TestRelayCredentialAddListRevoke` | 新增/列出/吊销凭证，文件 0600，列表不输出 token |
 | `TestRelayCredentialAddValidation` | 缺 scope、publish 带 mode、非法名称 |
 | `TestRelayCredentialAddForceAndStdin` | 重名拒绝、`--force` 轮换、`--token-stdin` 不回显 |
