@@ -11,21 +11,43 @@ its workflow only runs the tests.
 | Stage | When | What |
 |-------|------|------|
 | `test` | merge requests, branches, tags | `make test` and `make -C desktop test` |
-| `release` | `v*` tags | `goreleaser release --clean` |
+| `release` | `v*` tags | `goreleaser release --clean`, then `scripts/publish-portal.sh` |
 
 `GIT_DEPTH` is `0` so goreleaser can build a changelog between tags. The release
 job uploads to the project's package registry (`use_package_registry`) and
-attaches the macOS `.app` zips built by the `before` hook (`make macapp`), so a
-tag produces:
+attaches the desktop archives built by the `before` hook
+(`scripts/build-desktop.sh`), so a tag produces:
 
 - `ttypal_<version>_{linux,darwin,windows}_{amd64,arm64}` archives
 - `checksums.txt`
 - `ttypal_<version>_linux_{amd64,arm64}.{deb,rpm}`
-- `ttypal_<version>_darwin_{amd64,arm64}.zip` (the `.app` bundles)
+- `ttypal-desktop_<version>_{linux,darwin,windows}_{amd64,arm64}` archives
+  (`ttypal.app` inside the darwin ones)
 
-The release job needs a `GITLAB_TOKEN` variable: a project access token with the
-`api` scope, stored as a protected and masked CI/CD variable. `v*` tags are
-protected so tag pipelines can read it.
+The same run then pushes the CLI and desktop archives to the invite portal:
+`scripts/publish-portal.sh` writes them to the portal's `downloads` bucket and
+upserts one `releases` row per product/os/arch, which is what `/download` and
+the install scripts read. Nothing needs to be redeployed in the portal.
+
+The release job needs these protected, masked CI/CD variables:
+
+| Variable | Purpose |
+|----------|---------|
+| `GITLAB_TOKEN` | project access token (`api` scope) for the GitLab Release |
+| `PORTAL_API_BASE` | portal data plane, e.g. `https://ttypal.infra.cvte.cn` |
+| `PORTAL_API_KEY` | portal project API key (`ik_...`) |
+
+`v*` tags are protected so tag pipelines can read protected variables.
+
+To publish by hand without a tag:
+
+```bash
+make desktop
+PORTAL_API_BASE=... PORTAL_API_KEY=... \
+  scripts/publish-portal.sh --version 0.10.0 --require-all
+```
+
+`--dry-run` prints the upload plan without touching the portal.
 
 ## Runner
 

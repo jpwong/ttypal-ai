@@ -48,8 +48,10 @@ there is no version file to bump.
    the GitHub repository is a manual mirror and its workflow only runs tests.
 3. The tag pipeline in `.gitlab-ci.yml` runs vet/test and then
    `goreleaser release`, publishing archives, checksums, deb/rpm packages and
-   the macOS `.app` bundles as a GitLab Release. `ttypal version` and
-   `ttypal --version` then print `X.Y.Z`.
+   the desktop bundles as a GitLab Release. It then runs
+   `scripts/publish-portal.sh`, which uploads the same CLI and desktop archives
+   to the invite portal so `/download` serves the new version. `ttypal version`
+   and `ttypal --version` then print `X.Y.Z`.
 4. For a release by hand: `make release` (requires a clean tree and a tag on
    `HEAD`) with `GITLAB_TOKEN` in the environment.
 

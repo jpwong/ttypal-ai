@@ -5,9 +5,13 @@
 # docs/ci.md for the runner layout.
 #
 # A tag pipeline builds every target (linux/darwin/windows, amd64/arm64), the
-# deb/rpm packages, the macOS .app bundles, and publishes a GitLab Release.
-# GITLAB_TOKEN (project access token, `api` scope) is provided as a protected
-# masked variable, so `v*` tags are protected too.
+# deb/rpm packages, the desktop bundles, and publishes a GitLab Release. It
+# then uploads the same archives to the invite portal, so the download page
+# serves whatever CI just built.
+#
+# Variables (all protected and masked): GITLAB_TOKEN (project access token,
+# `api` scope), PORTAL_API_BASE, PORTAL_API_KEY. `v*` tags are protected so tag
+# pipelines can read them.
 
 stages:
   - test
@@ -40,4 +44,6 @@ release:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
   script:
+    - test -n "${PORTAL_API_KEY:-}" || { echo "PORTAL_API_KEY is not configured"; exit 1; }
     - goreleaser release --clean
+    - ./scripts/publish-portal.sh --version "${CI_COMMIT_TAG#v}" --require-all

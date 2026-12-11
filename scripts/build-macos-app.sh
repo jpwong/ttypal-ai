@@ -25,7 +25,7 @@ usage: scripts/build-macos-app.sh [options]
 
   --arch arm64|amd64|all  target architecture (default: all)
   --version VERSION       bundle version (default: git describe)
-  --bundle-id ID          CFBundleIdentifier (default: com.jpwong.ttypal)
+  --bundle-id ID          CFBundleIdentifier (default: io.ttypal.desktop)
   --out DIR               output directory (default: build/macos)
   --no-zip                skip the release zip
   -h, --help              show this help
@@ -34,7 +34,7 @@ EOF
 
 arch=all
 version=
-bundle_id=com.jpwong.ttypal
+bundle_id=io.ttypal.desktop
 out=$root/build/macos
 zip=1
 
