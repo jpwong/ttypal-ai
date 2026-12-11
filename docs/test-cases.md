@@ -355,8 +355,8 @@ loopback 判定照常运行。
 | 用例 | 说明 |
 |---|---|
 | `TestParseStartOutput` | 解析 headless 启动行的 session/pid/port/log 和独立 `web=` 行 |
-| `TestProbeCore` | 通过 `TTYPAL_BIN` 找到内核，读取版本、协议和能力 |
-| `TestProbeCoreRejectsOldBinary` | 缺少 `web-url` 的旧内核被拒绝并给出原因 |
+| `TestProbeCore` | 通过 `TTYPAL_BIN` 找到内核，读取版本、协议和能力；隔离 PATH，避免命中所安装的 ttypal |
+| `TestProbeCoreRejectsOldBinary` | 缺少 `web-url` 的旧内核被拒绝并给出原因；隔离 PATH，不依赖本机环境 |
 | `TestCoreListStartStopAndConsoleURL` | `ls --json` / `ports --json` / `defaults --json` 解析、start 参数（`--headless --web 0 --web-write`）、`web-url`、stop |
 | `TestCoreStartReadOnlySkipsWebWrite` | 只读启动不传 `--web-write` |
 | `TestCoreStartAdvancedFlags` | Advanced 页字段映射到 `--vid/--pid/--serial/--log-*/--last-n/--no-api/--duration` |

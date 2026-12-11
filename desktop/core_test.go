@@ -24,6 +24,14 @@ func fakeCore(t *testing.T, body string) string {
 	return path
 }
 
+// isolatePATH points PATH at an empty directory so findCore cannot pick up a
+// ttypal binary installed on the developer's machine. Tests that exercise the
+// PATH fallback must not depend on the host environment.
+func isolatePATH(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", t.TempDir())
+}
+
 func TestParseStartOutput(t *testing.T) {
 	out := `session=board pid=4242 port=/dev/ttyUSB0 socket=/tmp/ttypal-board.sock log=/tmp/board.log daemon_log=/tmp/daemon.log
 web=http://127.0.0.1:51234/?token=abc
@@ -44,10 +52,9 @@ web=http://127.0.0.1:51234/?token=abc
 }
 
 func TestProbeCore(t *testing.T) {
-	path := fakeCore(t, `cat <<'EOF'
-{"version":"0.10.0","protocol":1,"capabilities":["ls-json","web","web-url","web-write"]}
-EOF`)
+	path := fakeCore(t, `echo '{"version":"0.10.0","protocol":1,"capabilities":["ls-json","web","web-url","web-write"]}'`)
 	t.Setenv("TTYPAL_BIN", path)
+	isolatePATH(t)
 
 	core, err := findCore()
 	if err != nil {
@@ -62,10 +69,9 @@ EOF`)
 }
 
 func TestProbeCoreRejectsOldBinary(t *testing.T) {
-	path := fakeCore(t, `cat <<'EOF'
-{"version":"0.9.0","protocol":1,"capabilities":["ls-json","web"]}
-EOF`)
+	path := fakeCore(t, `echo '{"version":"0.9.0","protocol":1,"capabilities":["ls-json","web"]}'`)
 	t.Setenv("TTYPAL_BIN", path)
+	isolatePATH(t)
 	if _, err := findCore(); err == nil || !strings.Contains(err.Error(), "web-url") {
 		t.Fatalf("findCore error = %v, want a missing web-url capability", err)
 	}
