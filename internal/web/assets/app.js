@@ -12,24 +12,32 @@
   const stateEl = $('state');
   const followEl = $('follow');
 
+  // The cursor needs its own colour: a block cursor painted in the background
+  // colour is invisible on the dark palette. It stays a bright solid block in
+  // both modes; blinking alone marks the keyboard lease.
+  const THEME = {
+    background: '#0b0f14',
+    foreground: '#c8d2dc',
+    cursor: '#e6edf3',
+    cursorAccent: '#0b0f14',
+    selectionBackground: '#264f78',
+    black: '#1d2733', red: '#f85149', green: '#3fb950', yellow: '#d29922',
+    blue: '#58a6ff', magenta: '#bc8cff', cyan: '#39c5cf', white: '#c8d2dc',
+    brightBlack: '#5a6b7d', brightRed: '#ff7b72', brightGreen: '#56d364',
+    brightYellow: '#e3b341', brightBlue: '#79c0ff', brightMagenta: '#d2a8ff',
+    brightCyan: '#56d4dd', brightWhite: '#e6edf3',
+  };
+
   const term = new Terminal({
     convertEol: false,
-    cursorBlink: true,
+    cursorBlink: false,          // enabled while this tab holds the lease
+    cursorStyle: 'block',
+    cursorInactiveStyle: 'block',
     disableStdin: true,          // enabled only while this tab holds the lease
     scrollback: 20000,
     fontSize: 13,
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    theme: {
-      background: '#0b0f14',
-      foreground: '#c8d2dc',
-      cursor: '#0b0f14',
-      selectionBackground: '#264f78',
-      black: '#1d2733', red: '#f85149', green: '#3fb950', yellow: '#d29922',
-      blue: '#58a6ff', magenta: '#bc8cff', cyan: '#39c5cf', white: '#c8d2dc',
-      brightBlack: '#5a6b7d', brightRed: '#ff7b72', brightGreen: '#56d364',
-      brightYellow: '#e3b341', brightBlue: '#79c0ff', brightMagenta: '#d2a8ff',
-      brightCyan: '#56d4dd', brightWhite: '#e6edf3',
-    },
+    theme: THEME,
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -58,6 +66,10 @@
   const setWrite = (on) => {
     canWrite = on && writeMode && !ended;
     term.options.disableStdin = !canWrite;
+    // The cursor stays a bright solid block in both modes: the WRITE /
+    // READ-ONLY badge says whether typing works, and blinking alone marks the
+    // keyboard lease. A dimmed or outlined cursor was too easy to miss.
+    term.options.cursorBlink = canWrite;
     ro.hidden = ended || !connected;
     takeoverEl.hidden = ended || !connected || !(writeMode && !canWrite);
     fitEl.hidden = ended || !connected || !canWrite;
