@@ -224,6 +224,8 @@ bridge/relay 配置。
 | 用例 | 说明 |
 |---|---|
 | `TestReorderCtlArgs` / `TestReorderCtlEqualsForm` | ctl 子命令参数顺序兼容 |
+| `TestReorderArgsMovesPositionalAfterFlags` / `TestReorderArgsKeepsEqualsForm` | `attach`/`bridge`/`pair` 的位置参数移到标志之后，`--flag=value` 形式保持原样 |
+| `TestReorderArgsBoolFlagDoesNotSwallowNextFlag` | 布尔标志（如 `--web-write`）不吞掉后面的 `--log-dir` 路径；回归：日志目录不会再变成 `--log-timestamps=true` |
 | `TestRunSendRejectsOversizedCommand` | 超过 4096 字节的 send 在连接会话前退出 2，并说明实际长度和上限 |
 | `TestWriteWebReady` | ready 行是一条带 url/token 的 JSON，写到继承的描述符 |
 | `TestWriteWebReadyRefusesStdStreams` | 拒绝 fd 0/1/2，避免关掉标准流 |

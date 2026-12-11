@@ -163,30 +163,8 @@ func RunSend(args []string, stdout, stderr io.Writer) int {
 // reorderCtlArgs lets flags appear after the subcommand:
 //
 //	ttypal ctl -S COM5 bridge on --relay ... --platform lab-pc --endpoint sv15 ...
-func reorderCtlArgs(args []string) []string {
-	valueFlags := map[string]bool{
-		"-S": true, "--session": true,
-		"--socket": true, "--timeout": true, "--api-token": true,
-		"--relay": true, "--platform": true, "--endpoint": true, "--token": true, "--ca": true,
-	}
-	var flags, positional []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "-" || !strings.HasPrefix(a, "-") {
-			positional = append(positional, a)
-			continue
-		}
-		flags = append(flags, a)
-		name := a
-		if idx := strings.IndexByte(a, '='); idx >= 0 {
-			name = a[:idx]
-		}
-		if !strings.Contains(a, "=") && valueFlags[name] && i+1 < len(args) {
-			flags = append(flags, args[i+1])
-			i++
-		}
-	}
-	return append(flags, positional...)
+func reorderCtlArgs(args []string, fs *flag.FlagSet) []string {
+	return reorderArgs(args, fs)
 }
 
 // RunCtl implements `ttypal ctl` for bridge/share/log/status controls.
@@ -201,7 +179,7 @@ func RunCtl(args []string, stdout, stderr io.Writer) int {
 	token := fs.String("token", "", "relay token for bridge on")
 	caFile := fs.String("ca", "", "CA bundle for bridge on")
 	insecure := fs.Bool("insecure", false, "skip relay certificate verification (testing only)")
-	if err := fs.Parse(reorderCtlArgs(args)); err != nil {
+	if err := fs.Parse(reorderCtlArgs(args, fs)); err != nil {
 		return 2
 	}
 	rest := fs.Args()

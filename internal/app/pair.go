@@ -13,9 +13,6 @@ import (
 
 // RunPair imports a ttypal://pair/... invite into connections.toml.
 func RunPair(args []string, stdout, stderr io.Writer) int {
-	args = reorderArgs(args, map[string]bool{
-		"-file": true, "-name": true, "-connections": true,
-	})
 	fs := flag.NewFlagSet("ttypal pair", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
@@ -25,7 +22,7 @@ func RunPair(args []string, stdout, stderr io.Writer) int {
 		connectionsPath = fs.String("connections", "", "path to connections.toml")
 		asJSON          = fs.Bool("json", false, "print the imported profile as JSON")
 	)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderArgs(args, fs)); err != nil {
 		return 2
 	}
 	raw := strings.TrimSpace(strings.Join(fs.Args(), " "))

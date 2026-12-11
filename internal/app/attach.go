@@ -26,15 +26,6 @@ import (
 // RunAttach implements `ttypal attach`: a remote endpoint as a normal session
 // (raw console, follow mode and local API).
 func RunAttach(args []string, stdout, stderr io.Writer) int {
-	args = reorderArgs(args, map[string]bool{
-		"-relay": true, "-platform": true, "-endpoint": true, "-token": true,
-		"-connection": true, "-connections": true,
-		"-ca": true, "-ca-pem": true, "-server-name": true,
-		"-mode": true, "-last-n": true, "-duration": true,
-		"-session": true, "-log-dir": true,
-		"-log-rotate-mb": true, "-log-keep": true, "-log-time-format": true,
-		"-web": true, "-web-token": true, "-web-ready-fd": true, "-web-write": true,
-	})
 	fs := flag.NewFlagSet("ttypal attach", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
@@ -66,7 +57,7 @@ func RunAttach(args []string, stdout, stderr io.Writer) int {
 		logStamps   = fs.Bool("log-timestamps", true, "prefix each log line with a timestamp")
 		logTimeFmt  = fs.String("log-time-format", logging.DefaultTimeFormat, "timestamp layout for log lines")
 	)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderArgs(args, fs)); err != nil {
 		return 2
 	}
 

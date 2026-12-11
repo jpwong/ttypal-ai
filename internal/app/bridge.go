@@ -30,12 +30,6 @@ import (
 
 // RunBridge implements `ttypal bridge`.
 func RunBridge(args []string, stdout, stderr io.Writer) int {
-	args = reorderArgs(args, map[string]bool{
-		"-config": true, "-connection": true, "-connections": true,
-		"-port": true, "-baud": true, "-relay": true, "-token": true,
-		"-ca": true, "-platform": true, "-endpoint": true,
-		"-log-level": true, "-log-dir": true,
-	})
 	fs := flag.NewFlagSet("ttypal bridge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -56,7 +50,7 @@ func RunBridge(args []string, stdout, stderr io.Writer) int {
 		logDir      = fs.String("log-dir", "", "override log directory")
 		insecure    = fs.Bool("insecure", false, "skip relay certificate verification (testing only)")
 	)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderArgs(args, fs)); err != nil {
 		return 2
 	}
 

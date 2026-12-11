@@ -1,11 +1,26 @@
 package app
 
-import "strings"
+import (
+	"flag"
+	"strings"
+)
 
 // reorderArgs moves positional arguments after flags. Go's flag package stops
 // at the first non-flag token, but ttypal accepts a profile or a canonical
 // platform/endpoint before or after the flags.
-func reorderArgs(args []string, valueFlags map[string]bool) []string {
+//
+// Whether a flag consumes the next token is read from fs, so boolean flags such
+// as --web-write never swallow the flag that follows them (for example
+// `--web-write --log-dir /path` must keep /path as the log directory).
+func reorderArgs(args []string, fs *flag.FlagSet) []string {
+	valueFlag := make(map[string]bool)
+	fs.VisitAll(func(f *flag.Flag) {
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			return
+		}
+		valueFlag["-"+f.Name] = true
+	})
+
 	var flags, positional []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -25,7 +40,7 @@ func reorderArgs(args []string, valueFlags map[string]bool) []string {
 		if strings.HasPrefix(a, "--") {
 			name = a[1:]
 		}
-		if valueFlags[name] && i+1 < len(args) {
+		if valueFlag[name] && i+1 < len(args) {
 			flags = append(flags, args[i+1])
 			i++
 		}

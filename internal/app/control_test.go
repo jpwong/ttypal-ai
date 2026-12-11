@@ -2,12 +2,25 @@ package app
 
 import (
 	"bytes"
+	"flag"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/jpwong/ttypal-ai/internal/api"
 )
+
+// ctlTestFlags mirrors the flags RunCtl registers, including the boolean
+// --insecure, so the reorder tests see the real value/bool split.
+func ctlTestFlags() *flag.FlagSet {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	for _, name := range []string{"session", "S", "socket", "api-token", "relay", "platform", "endpoint", "token", "ca"} {
+		fs.String(name, "", "")
+	}
+	fs.Duration("timeout", 0, "")
+	fs.Bool("insecure", false, "")
+	return fs
+}
 
 func TestReorderCtlArgs(t *testing.T) {
 	got := reorderCtlArgs([]string{
@@ -17,7 +30,7 @@ func TestReorderCtlArgs(t *testing.T) {
 		"--endpoint", "sv15",
 		"--token", "dev",
 		"--insecure",
-	})
+	}, ctlTestFlags())
 	want := []string{
 		"-S", "COM5",
 		"--relay", "tls://x:1",
@@ -33,7 +46,7 @@ func TestReorderCtlArgs(t *testing.T) {
 }
 
 func TestReorderCtlEqualsForm(t *testing.T) {
-	got := reorderCtlArgs([]string{"bridge", "on", "--relay=tls://x:1", "--platform=lab-pc", "--endpoint=sv15"})
+	got := reorderCtlArgs([]string{"bridge", "on", "--relay=tls://x:1", "--platform=lab-pc", "--endpoint=sv15"}, ctlTestFlags())
 	want := []string{"--relay=tls://x:1", "--platform=lab-pc", "--endpoint=sv15", "bridge", "on"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v\nwant %#v", got, want)
