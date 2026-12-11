@@ -4,7 +4,7 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v
 LDFLAGS  := -s -w -X github.com/jpwong/ttypal-ai/internal/version.Version=$(VERSION)
 GORELEASER ?= goreleaser
 
-.PHONY: all build vet test fmt install clean snapshot release version dist
+.PHONY: all build vet test fmt install clean snapshot release version dist macapp
 
 all: build
 
@@ -31,6 +31,11 @@ install: build
 
 clean:
 	rm -rf dist
+
+# macOS desktop bundle: dist/macos/<arch>/ttypal.app plus release zips.
+# Cross-compiles from any host; see scripts/build-macos-app.sh --help.
+macapp:
+	./scripts/build-macos-app.sh
 
 # Local dry run of the release pipeline, no upload.
 snapshot:

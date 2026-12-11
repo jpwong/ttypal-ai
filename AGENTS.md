@@ -70,8 +70,9 @@ Conventional Commits: `type(scope): subject`
 and cross-compiles to arm64; at runtime it wants GTK 3 + WebKit2GTK 4.1. On Windows use plain
 `go test ./...` in `desktop/`, and build the shell with
 `go build -ldflags "-H windowsgui"` so it runs as a GUI binary without a console
-window (WebView2 backend, no tags or cgo). See
-[desktop/README.md](desktop/README.md).
+window (WebView2 backend, no tags or cgo). The macOS shell is pure Go too, so
+`make macapp` (or `scripts/build-macos-app.sh`) cross-compiles `ttypal.app` for
+amd64 and arm64 from any host. See [desktop/README.md](desktop/README.md).
 
 ### Documentation maintenance
 

@@ -23,7 +23,8 @@ device over TLS.
 - Mouse-driven launcher (`ttypal-launcher`) with a pairing page, profile
   dropdowns, mode help, a live session list and a copyable command preview
 - Desktop shell prototype (`desktop/`, Wails v3): tabbed launcher and consoles in
-  one window, start/stop, released with the matching core binary
+  one window, start/stop, released with the matching core binary; `make macapp`
+  bundles it as `ttypal.app`
 - AI agent skill for serial debugging
 
 ## Install

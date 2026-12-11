@@ -46,8 +46,9 @@ macOS build:
 - `CGO_ENABLED=0 go build -tags purego` — the Cocoa/WebKit backend is pure Go
   too, so it cross-compiles from Linux to amd64 and arm64
 - the shell has to run from a `.app` bundle to get a dock entry and keyboard
-  focus; the release archive ships `ttypal.app` with both binaries in
-  `Contents/MacOS/` (see `scripts/publish-release.sh` in the portal)
+  focus; `scripts/build-macos-app.sh` (or `make macapp`) builds
+  `dist/macos/<arch>/ttypal.app` with both binaries in `Contents/MacOS/`, an
+  `Info.plist`, and a release zip per architecture
 - the release is unsigned, so a downloaded copy needs
   `xattr -dr com.apple.quarantine ttypal.app` before the first launch
 
