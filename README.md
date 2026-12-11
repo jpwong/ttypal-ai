@@ -254,6 +254,7 @@ discovery, serial permissions, `send`/`tail` usage and remote attach.
 
 ```bash
 make test        # go vet + go test
+make version     # MAJOR.MINOR.<commits since the base tag>
 make build       # dist/ttypal
 make macapp      # build/macos/<arch>/ttypal.app
 make desktop     # build/desktop: desktop bundles for every platform

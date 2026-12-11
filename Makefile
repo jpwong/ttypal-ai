@@ -1,6 +1,6 @@
 BINARY   := ttypal
 PREFIX   ?= /usr/local
-VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//')
+VERSION  ?= $(shell ./scripts/version.sh)
 LDFLAGS  := -s -w -X gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version.Version=$(VERSION)
 GORELEASER ?= goreleaser
 

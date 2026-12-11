@@ -10,13 +10,19 @@ its workflow only runs the tests.
 
 | Stage | When | What |
 |-------|------|------|
-| `test` | merge requests, branches, tags | `make test` and `make -C desktop test` |
-| `release` | `v*` tags | `goreleaser release --clean`, then `scripts/publish-portal.sh` |
+| `test` | merge requests, pushes to `main` | `make test` and `make -C desktop test` |
+| `release` | pushes to `main` | version + tag, `goreleaser release --clean`, then `scripts/publish-portal.sh` |
 
-`GIT_DEPTH` is `0` so goreleaser can build a changelog between tags. The release
-job uploads to the project's package registry (`use_package_registry`) and
-attaches the desktop archives built by the `before` hook
-(`scripts/build-desktop.sh`), so a tag produces:
+`main` is protected and only receives merge requests; every push to it is a
+release. The version is `MAJOR.MINOR.<commits since the newest vMAJOR.MINOR
+base tag>` (`scripts/version.sh`), so the release job creates the matching
+`vX.Y.Z` tag at HEAD through the API before running goreleaser. Tag pipelines
+are disabled in `workflow.rules` because CI creates those tags itself.
+
+`GIT_DEPTH` is `0` so the version count, the changelog and the tag history are
+complete. The release job uploads to the project's package registry
+(`use_package_registry`) and attaches the desktop archives built by the `before`
+hook (`scripts/build-desktop.sh`), so a release produces:
 
 - `ttypal_<version>_{linux,darwin,windows}_{amd64,arm64}` archives
 - `checksums.txt`

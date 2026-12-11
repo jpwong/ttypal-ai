@@ -37,23 +37,29 @@ The test packages mirror the code:
 - `internal/bridge` / `internal/relay` / `internal/remote` / `internal/link` — remote path
 - `internal/web` — read-only browser console (HTTP + WebSocket, embedded xterm.js)
 
-## Release workflow
+## Versioning and release
 
-The version is **not** stored in the source tree. GoReleaser injects it from the
-git tag with `-X gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version.Version=...`, so
-there is no version file to bump.
+The version is **not** stored in the source tree. The first two components are
+manual: a base tag `vMAJOR.MINOR` marks the commit where that minor starts. The
+third component is the number of commits since that tag, so the tagged commit is
+`X.Y.0` and every later commit bumps it. `scripts/version.sh` (also
+`make version`) prints it, and `-X .../internal/version.Version` injects the same
+value into the binaries.
 
-1. `make test` — all checks pass.
-2. `git tag vX.Y.Z && git push gitlab vX.Y.Z`. GitLab is the source of truth;
-   the GitHub repository is a manual mirror and its workflow only runs tests.
-3. The tag pipeline in `.gitlab-ci.yml` runs vet/test and then
-   `goreleaser release`, publishing archives, checksums, deb/rpm packages and
-   the desktop bundles as a GitLab Release. It then runs
-   `scripts/publish-portal.sh`, which uploads the same CLI and desktop archives
-   to the invite portal so `/download` serves the new version. `ttypal version`
-   and `ttypal --version` then print `X.Y.Z`.
-4. For a release by hand: `make release` (requires a clean tree and a tag on
-   `HEAD`) with `GITLAB_TOKEN` in the environment.
+`main` is protected: develop on a branch and open a merge request; direct pushes
+are rejected. Merge commits are fine, so the patch component can jump by the
+number of commits in the merged branch.
+
+Every push to main is a release:
+
+1. `test` runs `make test` and `make -C desktop test`.
+2. `release` computes the version, creates `vX.Y.Z` at HEAD through the API,
+   runs `goreleaser release` and `scripts/publish-portal.sh`, so the GitLab
+   Release and the invite portal both serve the new version.
+3. To start a new minor, tag the first commit of that minor and push the tag:
+   `git tag v0.11 && git push gitlab v0.11`.
+
+The GitHub repository is a manual mirror and its workflow only runs tests.
 
 ## Conventions
 
