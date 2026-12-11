@@ -29,6 +29,7 @@ var Capabilities = []string{
 	"web-url",          // ttypal web-url
 	"web-write",        // --web-write (keyboard input + single-writer lease)
 	"web-dir",          // ttypal web (session directory)
+	"skill-install",    // ttypal skill status|install|uninstall --json
 }
 
 // RunVersion implements `ttypal version`.

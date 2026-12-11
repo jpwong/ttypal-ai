@@ -23,17 +23,31 @@ device over TLS.
 - Mouse-driven launcher (`ttypal-launcher`) with a pairing page, profile
   dropdowns, mode help, a live session list and a copyable command preview
 - Desktop shell prototype (`desktop/`, Wails v3): tabbed launcher and consoles in
-  one window, start/stop, released with the matching core binary; `make macapp`
-  bundles it as `ttypal.app`
-- AI agent skill for serial debugging
+  one window, start/stop; the release bundle embeds the core, the terminal
+  launcher and the skill, extracts them on first launch and puts them on PATH
+- AI agent skill for serial debugging, installed by `ttypal skill install`
+  (the desktop bundle runs it on every launch)
 
 ## Install
 
-Prebuilt archives are published on GitLab Releases for `linux/amd64`,
-`linux/arm64`, `darwin/amd64`, `darwin/arm64` and `windows/amd64`:
+The default download is the desktop bundle: one archive that carries the shell,
+the core, the terminal launcher and the AI skill. The first launch extracts
+`ttypal` and `ttypal-launcher` into a per-user directory and puts them on PATH,
+so the command line works without a second download. Published for
+`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`,
+`windows/amd64` and `windows/arm64`.
 
 ```bash
 version=0.10.0
+curl -LO "https://gitlab.gz.cvte.cn/lubo/system/ttypal/-/releases/v${version}/downloads/ttypal-desktop_${version}_linux_amd64.tar.gz"
+tar xzf "ttypal-desktop_${version}_linux_amd64.tar.gz"
+./ttypal-desktop
+```
+
+Command-line only (servers, CI, relay hosts) is still published, one archive
+with both binaries:
+
+```bash
 curl -LO "https://gitlab.gz.cvte.cn/lubo/system/ttypal/-/releases/v${version}/downloads/ttypal_${version}_linux_amd64.tar.gz"
 tar xzf "ttypal_${version}_linux_amd64.tar.gz"
 sudo install -m 0755 ttypal ttypal-launcher /usr/local/bin/
@@ -185,8 +199,8 @@ several sessions can be open side by side without extra windows. The launcher
 has Local serial, Remote attach, Bridge publish, Pair, Advanced and Sessions
 pages; relay profiles and endpoint catalogs come from `connections --json` and
 `endpoints --json`, and pairing uses `pair --json`. It imports
-nothing from the core; it executes the `ttypal` binary that sits next to it (or
-`TTYPAL_BIN`) and checks `version --json` capabilities at startup.
+nothing from the core; it runs its own extracted `ttypal` copy (or `TTYPAL_BIN`
+while developing) and checks `version --json` capabilities at startup.
 
 Linux:
 
@@ -208,11 +222,11 @@ go build -trimpath -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 ```
 
 The prototype is verified on Linux (GTK4) and Windows (WebView2). Closing the
-main window quits the shell; sessions it started are kept or stopped through an
-explicit dialog. Packaging, signing, self-update and tray residency are not
-implemented yet. Every release channel must offer an **install for AI / command
-line** option that puts `ttypal` on PATH and refreshes the skill. Details:
-[desktop/README.md](desktop/README.md).
+main window lists every live session (including ones started elsewhere) and asks
+whether to stop all of them, keep them running, or cancel. Signing, self-update and tray residency are not implemented
+yet. The release bundle is the **install for AI / command line**: it extracts
+both binaries into a per-user directory, links them into PATH and installs the
+AI skill. Details: [desktop/README.md](desktop/README.md).
 
 ## Remote serial
 

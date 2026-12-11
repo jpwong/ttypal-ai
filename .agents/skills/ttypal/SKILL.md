@@ -38,6 +38,10 @@ sha256sum -c checksums.txt --ignore-missing
 GOPRIVATE=gitlab.gz.cvte.cn go install gitlab.gz.cvte.cn/lubo/system/ttypal/cmd/ttypal@latest
 ```
 
+The desktop bundle (`ttypal-desktop_<version>_<os>_<arch>`) is the default
+download on a developer machine: it installs this CLI on PATH and refreshes this
+skill on every launch. `ttypal skill status` reports which copy is active.
+
 Verify before touching hardware:
 
 ```bash

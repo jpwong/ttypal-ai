@@ -18,11 +18,26 @@ const state = {
   sessions: [],
   status: null,
   ready: false,
+  settings: {},
   seq: 0,
   refreshing: false,
 };
 
 const CUSTOM_VALUE = "__custom__";
+
+// pendingSetup holds a one-shot install warning until the first launcher page
+// renders it. New tabs created later start clean.
+let pendingSetup = "";
+
+// The launcher form is persisted per user, not per tab: a new tab and the next
+// launch start from the last state the user edited.
+let settingsTimer = null;
+const SETTINGS_TEXT_FIELDS = [
+  "session", "vid", "pid", "serial_number", "log_dir", "log_rotate_mb",
+  "log_keep", "log_time_format", "last_n", "duration",
+  "attach_session", "bridge_session", "bridge_endpoint",
+];
+const SETTINGS_CHECK_FIELDS = ["log_timestamps", "no_api", "write", "attach_write", "bridge_write"];
 
 let api = null;
 
@@ -249,6 +264,14 @@ function initLauncher(tab) {
   const attachMode = field(pane, "attach_mode");
   if (attachMode) attachMode.addEventListener("change", () => syncWriteInputs(pane));
 
+  // Typing is on by default; a manual uncheck survives a ro/rw toggle instead
+  // of silently coming back.
+  for (const el of $$('input[data-field$="write"]', pane)) {
+    el.addEventListener("change", () => {
+      el.dataset.userSet = "1";
+    });
+  }
+
   const attachConnection = field(pane, "attach_connection");
   if (attachConnection) attachConnection.addEventListener("change", () => loadEndpoints(tab, "attach", true));
 
@@ -260,6 +283,10 @@ function initLauncher(tab) {
 
   const bridgePlatform = field(pane, "bridge_platform");
   if (bridgePlatform) bridgePlatform.addEventListener("change", () => updateBridgeEndpointHint(tab));
+
+  pane.addEventListener("input", () => scheduleSettingsSave(pane));
+  pane.addEventListener("change", () => scheduleSettingsSave(pane));
+  applySettings(tab);
 
   applyStatus(tab);
   showPage(tab, tab.page);
@@ -300,7 +327,15 @@ function applyStatus(tab) {
     const capabilities = Array.isArray(st.capabilities) ? st.capabilities : [];
     caps.textContent = `protocol ${st.protocol} · ${capabilities.includes("web-write") ? "typable console" : "read-only console"}`;
     caps.title = "Remote-serial wire protocol version (not the app version)";
-    notice.hidden = true;
+    // Install warnings are one-shot: show them on the first launcher page of
+    // this launch, not again on every new tab.
+    if (pendingSetup) {
+      notice.hidden = false;
+      notice.textContent = pendingSetup;
+      pendingSetup = "";
+    } else {
+      notice.hidden = true;
+    }
   } else {
     core.textContent = "core unavailable";
     core.title = st.error || "";
@@ -321,7 +356,11 @@ function syncWriteInputs(pane) {
       enabled = false;
     }
     el.disabled = !enabled;
-    if (!enabled) el.checked = false;
+    if (!enabled) {
+      el.checked = false;
+    } else if (el.dataset.userSet !== "1") {
+      el.checked = true;
+    }
     const label = el.closest(".check");
     if (label) {
       label.title = enabled
@@ -501,7 +540,7 @@ function renderPorts(tab, rows, supported, error = "") {
   if (!supported) {
     select.hidden = true;
     manual.hidden = false;
-    if (!manual.value) manual.value = "auto";
+    if (!manual.value) manual.value = select.dataset.want || "auto";
     if (refresh) refresh.hidden = true;
     if (hint) {
       hint.className = "field-hint";
@@ -515,7 +554,7 @@ function renderPorts(tab, rows, supported, error = "") {
   if (refresh) refresh.hidden = false;
   select.hidden = false;
 
-  const previous = select.value;
+  const previous = select.value || select.dataset.want || "";
   const auto = autoPortInfo(pane, rows);
   const autoLabel = auto.port
     ? `auto → ${auto.port}`
@@ -555,6 +594,123 @@ function renderPorts(tab, rows, supported, error = "") {
       else parts.push("no USB port for auto");
       hint.textContent = parts.join(" · ");
     }
+  }
+}
+
+/* ---- persisted launcher form ---- */
+
+function hasOption(select, value) {
+  return Array.from(select.options).some((option) => option.value === value);
+}
+
+// applySettings prefills a fresh pane. Dynamic selects (ports, profiles,
+// endpoints) are only populated after an async call, so their desired value is
+// parked in data-want and the matching render function picks it up once the
+// options exist.
+function applySettings(tab) {
+  const pane = tab.pane;
+  const saved = state.settings || {};
+  for (const name of SETTINGS_TEXT_FIELDS) {
+    const el = field(pane, name);
+    if (el && typeof saved[name] === "string" && saved[name] !== "") el.value = saved[name];
+  }
+  for (const name of SETTINGS_CHECK_FIELDS) {
+    const el = field(pane, name);
+    if (el && typeof saved[name] === "boolean") {
+      el.checked = saved[name];
+      // A restored value is an explicit choice: syncWriteInputs must not flip
+      // it when an attach session toggles between rw and ro.
+      el.dataset.userSet = "1";
+    }
+  }
+  for (const name of ["share", "attach_mode"]) {
+    const el = field(pane, name);
+    if (el && typeof saved[name] === "string" && hasOption(el, saved[name])) el.value = saved[name];
+  }
+
+  const baudSelect = field(pane, "baud-select");
+  if (baudSelect && typeof saved.baud === "number" && saved.baud > 0) {
+    const value = String(saved.baud);
+    if (hasOption(baudSelect, value)) {
+      baudSelect.value = value;
+    } else {
+      baudSelect.value = CUSTOM_VALUE;
+      const input = field(pane, "baud");
+      if (input) input.value = value;
+      const custom = $("[data-baud-custom]", pane);
+      if (custom) custom.hidden = false;
+    }
+  }
+
+  const wants = {
+    "port-select": saved.port,
+    attach_connection: saved.attach_connection,
+    attach_platform: saved.attach_platform,
+    attach_endpoint: saved.attach_endpoint,
+    bridge_connection: saved.bridge_connection,
+    bridge_platform: saved.bridge_platform,
+  };
+  for (const [name, value] of Object.entries(wants)) {
+    const el = field(pane, name);
+    if (el && typeof value === "string" && value) el.dataset.want = value;
+  }
+  syncWriteInputs(pane);
+}
+
+// collectSettings reads the whole form back as plain values. A select that has
+// not been populated yet keeps the previous saved value instead of overwriting
+// it with an empty selection.
+function collectSettings(pane) {
+  const saved = state.settings || {};
+  const live = (name) => {
+    const el = field(pane, name);
+    if (!el) return "";
+    if (el.tagName === "SELECT" && el.options.length === 0) return "";
+    return el.value;
+  };
+  const keep = (name) => live(name) || saved[name] || "";
+  const portSelect = field(pane, "port-select");
+  const port = portSelect && !portSelect.hidden && portSelect.options.length
+    ? selectedPort(pane)
+    : textValue(pane, "port") || saved.port || "auto";
+
+  const fields = {
+    port,
+    baud: selectedBaud(pane),
+    attach_connection: keep("attach_connection"),
+    attach_platform: keep("attach_platform"),
+    attach_endpoint: keep("attach_endpoint"),
+    bridge_connection: keep("bridge_connection"),
+    bridge_platform: keep("bridge_platform"),
+    share: live("share"),
+    attach_mode: live("attach_mode"),
+  };
+  for (const name of SETTINGS_TEXT_FIELDS) fields[name] = textValue(pane, name);
+  for (const name of SETTINGS_CHECK_FIELDS) fields[name] = checkedValue(pane, name);
+  return fields;
+}
+
+async function saveSettings(pane) {
+  const fields = collectSettings(pane);
+  state.settings = fields;
+  try {
+    await call("main.SettingsService.Save", fields);
+  } catch (err) {
+    // Losing the form state is not worth interrupting a session start.
+  }
+}
+
+function scheduleSettingsSave(pane) {
+  clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(() => saveSettings(pane), 400);
+}
+
+async function loadSettings() {
+  try {
+    const res = await call("main.SettingsService.Load");
+    state.settings = res && typeof res === "object" ? res : {};
+  } catch (err) {
+    state.settings = {};
   }
 }
 
@@ -610,7 +766,7 @@ function renderConnections(tab) {
   for (const name of ["attach_connection", "bridge_connection"]) {
     const select = field(pane, name);
     if (!select) continue;
-    const previous = select.value;
+    const previous = select.value || select.dataset.want || "";
     select.textContent = "";
     if (!info.supported) {
       addOption(select, "", "core does not support profiles");
@@ -751,7 +907,7 @@ function renderAttachCatalog(tab) {
 
   const map = attachEndpointMap(cache.data);
   const platforms = [...map.keys()].sort();
-  const previous = platformSelect.value;
+  const previous = platformSelect.value || platformSelect.dataset.want || "";
   platformSelect.textContent = "";
   if (!platforms.length) {
     addOption(platformSelect, "", "no online endpoints");
@@ -779,7 +935,7 @@ function renderAttachEndpoints(tab) {
   const endpointSelect = field(tab.pane, "attach_endpoint");
   if (!cache || cache.error || !platformSelect || !endpointSelect) return;
   const ids = attachEndpointMap(cache.data).get(platformSelect.value) || [];
-  const previous = endpointSelect.value;
+  const previous = endpointSelect.value || endpointSelect.dataset.want || "";
   endpointSelect.textContent = "";
   if (!ids.length) {
     addOption(endpointSelect, "", "—");
@@ -822,7 +978,7 @@ function renderBridgeCatalog(tab) {
   }
 
   const platforms = bridgePlatforms(cache.data);
-  const previous = select.value;
+  const previous = select.value || select.dataset.want || "";
   select.textContent = "";
   if (!platforms.length) {
     addOption(select, "", "no publish permission");
@@ -896,6 +1052,10 @@ async function startSession(tab, form) {
       if (!req.endpoint) return fail("enter an endpoint name");
     }
   }
+
+  // The form may have been shaped programmatically (auto-filled endpoint,
+  // chosen platform); persist it now instead of waiting for the debounce.
+  saveSettings(tab.pane);
 
   const start = $("[data-start]", form);
   start.disabled = true;
@@ -1185,6 +1345,8 @@ async function loadStatus() {
   try {
     const st = await call("main.SessionService.Status");
     state.status = st || { ready: false };
+    pendingSetup = state.status.setup || "";
+    delete state.status.setup;
     state.ready = !!state.status.ready;
     els.dot.className = "dot " + (state.ready ? "live" : "dead");
     els.coreLabel.textContent = state.ready ? `core ${state.status.version}` : "core unavailable";
@@ -1250,6 +1412,7 @@ window.addEventListener("keydown", (event) => {
 
 async function boot() {
   await loadStatus();
+  await loadSettings();
   newLauncherTab();
 
   const open = new URLSearchParams(location.search).get("open");

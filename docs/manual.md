@@ -45,8 +45,58 @@ make build && sudo make install
 ```
 
 Archives are available for `linux/amd64`, `linux/arm64`, `darwin/amd64`,
-`darwin/arm64` and `windows/amd64`. Debian/RPM packages install the binary, the
-example configs and a disabled relay unit.
+`darwin/arm64`, `windows/amd64` and `windows/arm64`. Debian/RPM packages install
+the binary, the example configs and a disabled relay unit.
+
+The desktop bundle (`ttypal-desktop_<version>_<os>_<arch>.tar.gz|zip`) is the
+default download for developer machines. It embeds the core, the terminal
+launcher and the AI skill and installs them on first launch:
+
+1. `ttypal` and `ttypal-launcher` go to `~/.local/share/ttypal/bin`
+   (`%LOCALAPPDATA%\ttypal\bin` on Windows, `~/Library/Application Support/ttypal/bin`
+   on macOS) whenever the embedded copy differs from the installed one;
+2. they are linked into the first writable directory on `PATH`, preferring
+   `~/.local/bin`; Windows appends the managed directory to the user `PATH`
+   instead of using symlinks;
+3. `ttypal skill install` refreshes the AI skill (see [AI skill](#ai-skill));
+4. the launcher form is saved to `~/.config/ttypal/desktop.json`
+   (`%APPDATA%\ttypal\desktop.json` on Windows) and restored into every new tab.
+
+Installs are idempotent and hash-checked, so a second launch rewrites nothing.
+A file that is running cannot be replaced on Windows; it is kept and retried
+later. An older manual copy in the PATH directory is moved aside as
+`ttypal.bak` (logged, not shown as a warning). Problems that need action, such
+as no writable PATH directory or a failed skill install, appear in the launcher
+banner once per launch, on the first launcher page; new tabs start clean and a
+successful launch shows nothing.
+
+## AI skill
+
+`ttypal skill` installs the agent skill that ships inside the binary:
+
+```bash
+ttypal skill status                 # path, version, manager, up to date?
+ttypal skill install                # write it and link the harnesses
+ttypal skill install --json         # same, for scripts
+ttypal skill uninstall              # remove what this tool created
+```
+
+The canonical copy is `~/.agents/skills/ttypal/SKILL.md`
+(`%USERPROFILE%\.agents\skills\ttypal\SKILL.md` on Windows). Harness
+directories (`~/.codex/skills`, `~/.claude/skills`,
+`~/.config/opencode/skills`, `~/.gemini/skills`, `~/.cursor/skills`) are linked
+only when their parent already exists: installing the skill never creates a
+config tree for a tool that is not installed. On Windows the skill is copied
+when a symlink is not permitted.
+
+The copy that ships with the binary wins over the team skills registry: an
+existing `SKILL.md` is replaced and the `fileHashes` entry in
+`.cskills-meta.json` is refreshed, so `cskills sync` does not report a local
+edit. The previous file is kept as `SKILL.md.bak` and restored by
+`ttypal skill uninstall`. `--force` removes an edited file as well.
+
+`ttypal skill` ships with the core, so CLI-only installs get it too. The
+desktop shell calls the same command on every launch.
 
 ## Sessions
 
@@ -214,7 +264,10 @@ Schemas: [Machine-readable interfaces](#machine-readable-interfaces).
 ### Typing
 
 `--web-write` gives the page a keyboard. It is off by default: the console is
-often a root shell, so a stray click must not be able to type into it.
+often a root shell, so a stray click must not be able to type into it. The
+desktop shell checks **Allow typing from the browser console** by default, so
+sessions it starts are writable unless you uncheck it; the option needs a core
+with the `web-write` capability.
 
 ```bash
 ttypal client --port /dev/ttyUSB0 --baud 1500000 --web 127.0.0.1:7681 --web-write
@@ -404,7 +457,7 @@ startup logs.
   "go": "go1.22.12",
   "capabilities": ["ls-json", "ports-json", "defaults-json", "connections-json",
                    "endpoints-json", "pair-json", "web", "web-ready-fd",
-                   "web-url", "web-write", "web-dir"]
+                   "web-url", "web-write", "web-dir", "skill-install"]
 }
 ```
 
@@ -424,6 +477,7 @@ need before using it. An older binary simply omits it.
 | `web-url` | `ttypal web-url` |
 | `web-write` | `--web-write` (keyboard input plus the single-writer lease) |
 | `web-dir` | `ttypal web` (session directory) |
+| `skill-install` | `ttypal skill status\|install\|uninstall --json` |
 
 ### `ttypal ls --json`
 

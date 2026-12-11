@@ -42,23 +42,24 @@ func (c *Core) Has(name string) bool { return c.Capabilities[name] }
 
 // findCore locates the bundled or configured ttypal binary.
 //
-// Order: TTYPAL_BIN, ttypal next to the shell (bundled release), then PATH.
-// The first candidate that answers `version --json` with the required
-// capabilities wins; probing an old binary is not treated as success.
+// Order: TTYPAL_BIN, the extracted managed copy, ttypal next to the shell
+// (unbundled/development layout), then PATH. The first candidate that answers
+// `version --json` with the required capabilities wins; probing an old binary
+// is not treated as success.
 func findCore() (*Core, error) {
 	var candidates []string
 	if p := os.Getenv("TTYPAL_BIN"); p != "" {
 		candidates = append(candidates, p)
 	}
+	// Release builds carry the core inside the shell and extract it here, so
+	// the shell and its core always come from the same release.
+	if len(embeddedPayloads) > 0 {
+		if dir := managedBinDir(); dir != "" {
+			candidates = append(candidates, coreNames(dir)...)
+		}
+	}
 	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		names := []string{"ttypal"}
-		if runtime.GOOS == "windows" {
-			names = []string{"ttypal.exe", "ttypal"}
-		}
-		for _, name := range names {
-			candidates = append(candidates, filepath.Join(dir, name))
-		}
+		candidates = append(candidates, coreNames(filepath.Dir(exe))...)
 	}
 	candidates = append(candidates, "ttypal")
 
@@ -76,6 +77,19 @@ func findCore() (*Core, error) {
 		problems = append(problems, fmt.Sprintf("%s: %v", candidate, err))
 	}
 	return nil, fmt.Errorf("no usable ttypal binary: %s", strings.Join(problems, "; "))
+}
+
+// coreNames lists the file names ttypal may use in dir.
+func coreNames(dir string) []string {
+	names := []string{"ttypal"}
+	if runtime.GOOS == "windows" {
+		names = []string{"ttypal.exe", "ttypal"}
+	}
+	paths := make([]string, 0, len(names))
+	for _, name := range names {
+		paths = append(paths, filepath.Join(dir, name))
+	}
+	return paths
 }
 
 func probeCore(path string) (*Core, error) {

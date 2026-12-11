@@ -7,8 +7,10 @@ tab. It talks to the core only through the documented CLI/JSON interfaces, so
 the core stays pure Go and the native webview dependency (GTK/WebKit on Linux,
 WebView2 on Windows) lives here.
 
-This is the M4 prototype. Packaging, signing, self-update and tray residency are
-deliberately out of scope; closing the main window quits the shell.
+This is the M4 prototype. The release bundle embeds the core, the terminal
+launcher and the AI skill and installs them on first launch; signing,
+self-update and tray residency are still out of scope. Closing the main window
+quits the shell after showing which sessions are still live.
 
 The shell is pre-1.0: its core contract, capabilities and the remote wire
 protocol may change without notice. The capability checks and `protocol` match
@@ -47,26 +49,32 @@ macOS build:
   too, so it cross-compiles from Linux to amd64 and arm64
 - the shell has to run from a `.app` bundle to get a dock entry and keyboard
   focus; `scripts/build-macos-app.sh` (or `make macapp`) builds
-  `build/macos/<arch>/ttypal.app` with both binaries in `Contents/MacOS/`, an
+  `build/macos/<arch>/ttypal.app` with the shell in `Contents/MacOS/`, an
   `Info.plist`, and a release zip per architecture
 - the release is unsigned, so a downloaded copy needs
   `xattr -dr com.apple.quarantine ttypal.app` before the first launch
 
 ## Build and run
 
-From the repository root.
+From the repository root. Two layouts exist:
 
-Linux, bundled layout
-(`desktop/build/bin/ttypal` + `desktop/build/bin/ttypal-desktop`):
+- **release bundle**: `scripts/build-desktop.sh` builds `ttypal` and
+  `ttypal-launcher` for the same target, drops them into `desktop/assets/` and
+  compiles the shell with `-tags embedcore`. The archive carries one executable.
+- **development layout**: `make -C desktop build` puts `ttypal` next to the
+  shell and embeds nothing, so a rebuilt core is picked up immediately.
+
+Linux:
 
 ```bash
-make -C desktop build   # release: purego, GTK3/WebKit2GTK 4.1, stripped
+make -C desktop build   # development layout, purego + GTK3/WebKit2GTK 4.1
 make -C desktop dev     # same backend, symbols kept
-
 ./desktop/build/bin/ttypal-desktop
+
+./scripts/build-desktop.sh --targets linux/amd64 --out build/desktop
 ```
 
-Windows (PowerShell; the shell looks for `ttypal.exe` next to itself):
+Windows (PowerShell; development layout):
 
 ```powershell
 cd desktop
@@ -88,13 +96,52 @@ above on Windows.
 
 The shell finds its core in this order:
 
-1. `TTYPAL_BIN`
-2. `ttypal` (`ttypal.exe` on Windows) next to the shell binary (bundled release)
-3. `ttypal` in `PATH`
+1. `TTYPAL_BIN` (explicit override, for development)
+2. the extracted managed copy (`~/.local/share/ttypal/bin/ttypal` and the
+   platform equivalents below) in a release bundle
+3. `ttypal` (`ttypal.exe` on Windows) next to the shell binary (unbundled and
+   development layouts)
+4. `ttypal` in `PATH`
 
 The first candidate that answers `version --json` with `ls-json`, `web` and
 `web-url` wins. A missing or too-old core still opens the window, with the
 probing error in the banner instead of a crash.
+
+## Bundled tools on first launch
+
+A release bundle carries both tools and the AI skill. On every launch the shell
+compares the embedded content with what is installed and only rewrites what
+changed (SHA-256, atomic rename, mode 0755):
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| binaries | `~/.local/share/ttypal/bin` | `%LOCALAPPDATA%\ttypal\bin` | `~/Library/Application Support/ttypal/bin` |
+| on PATH | symlink in the first writable PATH directory, preferring `~/.local/bin` | the managed directory is appended to `HKCU\Environment\Path` (and broadcast to Explorer) | same as Linux |
+| skill | `~/.agents/skills/ttypal/SKILL.md` | `%USERPROFILE%\.agents\skills\ttypal\SKILL.md` | `~/.agents/skills/ttypal/SKILL.md` |
+
+Details:
+
+- The shell always executes the managed copy by absolute path; a failed PATH
+  step only costs the terminal shortcut, and is reported in the launcher
+  banner instead of failing the launch.
+- A file that cannot be replaced because it is running (Windows) is kept and
+  retried on the next launch. An unmanaged `ttypal` already sitting in the PATH
+  directory (an older manual copy) is moved aside as `ttypal.bak` and replaced
+  with the link; that is logged, not shown as a warning.
+- Only problems that need action reach the launcher banner, and only once per
+  launch (the first launcher page). New tabs start clean.
+- The skill is installed by the core (`ttypal skill install --json`), so the
+  CLI and the shell share one implementation. Harness directories
+  (`~/.codex/skills`, `~/.claude/skills`, `~/.config/opencode/skills`, …) are
+  linked only when their parent already exists; a skill managed by the team
+  skills registry is replaced on purpose, and its `.cskills-meta.json` hash is
+  refreshed so `cskills sync` does not see a local edit.
+- The previous `SKILL.md` is kept as `SKILL.md.bak`; `ttypal skill uninstall`
+  restores it. `ttypal skill status` prints the path, the managing installer
+  and whether the installed copy matches the running binary.
+
+Remove everything by hand with `ttypal skill uninstall`, deleting the managed
+bin directory and the PATH entry or symlinks.
 
 ```bash
 # Use a checkout build while developing the shell
@@ -122,7 +169,9 @@ go test ./...
 ```
 
 The fake-core unit tests write POSIX shell stubs and skip on Windows; start-line
-parsing, core probing and loopback checks still run.
+parsing, core probing and loopback checks still run. The install tests cover
+idempotent payload writes, the running-file fallback, the PATH symlink scan and
+the setup banner; the `embedcore` build tag is not needed for tests.
 
 The opt-in hardware check (run from `desktop/`) starts a real session, lists it,
 asks for its console URL and stops it:
@@ -194,10 +243,23 @@ window → stop → quit flow all pass.
 - The native window title follows the active tab (`<name> — ttypal desktop`,
   or `New session — ttypal desktop` for a launcher), including when a launcher
   tab turns into a just-started session.
-- New sessions are read-only unless **allow typing** is checked; that flag maps
-  to `--web-write` and needs a core with the `web-write` capability.
+- **Allow typing from the browser console** is checked by default, so new
+  sessions start writable (`--web-write`); uncheck it for a read-only session.
+  The checkbox is disabled when the core lacks the `web-write` capability, and
+  a manual uncheck survives switching an attach session between rw and ro.
+- The launcher form is remembered: `~/.config/ttypal/desktop.json`
+  (`%APPDATA%\ttypal\desktop.json` on Windows, `~/Library/Application Support/ttypal/desktop.json`
+  on macOS) stores the last edited values and every new tab and launch starts
+  from them. Edits are saved after a short debounce and again on Start; port,
+  profile, platform and endpoint choices are re-applied once discovery
+  finishes, so a removed port falls back to `auto` or `custom…`.
 - Closing a session tab only closes that view; the session keeps running. If
   the last tab is closed, a fresh launcher tab takes its place.
+- Closing the main window quits the shell. When sessions are still live it
+  lists each one (`name — port @ baud (pid)`, marking sessions started outside
+  the window) and offers **Stop all & quit**, **Keep running & quit** (default)
+  or **Cancel**. A session that refuses to stop keeps the window open with the
+  failure listed instead of quitting silently.
 - **reload** re-queries `web-url` and reloads the iframe, so it reconnects while
   the session process is alive (including after a console/WebSocket drop or a
   session restart with the same name). If the session was stopped, reload shows

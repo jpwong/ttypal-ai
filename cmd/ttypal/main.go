@@ -71,6 +71,8 @@ func main() {
 		code = app.RunWebDirectory(os.Args[2:], os.Stdout, os.Stderr)
 	case "web-url":
 		code = app.RunWebURL(os.Args[2:], os.Stdout, os.Stderr)
+	case "skill":
+		code = app.RunSkill(os.Args[2:], os.Stdout, os.Stderr)
 	default:
 		fmt.Fprintf(os.Stderr, "ttypal: unknown command %q\n\n", arg)
 		usage()
@@ -103,6 +105,7 @@ Usage:
   ttypal ctl [flags] ...  control bridge/share on a running session
   ttypal web [flags]      serve a directory of running sessions' consoles
   ttypal web-url [flags]  print a running session's browser console URL
+  ttypal skill            install the AI agent skill (status|install|uninstall)
   ttypal version          print version (--json adds capabilities)
 
 Run "ttypal <command> -h" for command flags.

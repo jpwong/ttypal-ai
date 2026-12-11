@@ -7,6 +7,10 @@
 # as the portal's manual publish-release.sh, so a new version shows up without
 # changing or redeploying the portal.
 #
+# The download page presents the desktop bundle, but the CLI archives must keep
+# flowing: the portal's one-line installer (install.sh / install.ps1) reads the
+# `cli` rows from the same releases table. Only the page decides what to show.
+#
 #   PORTAL_API_BASE=https://ttypal.infra.cvte.cn \
 #   PORTAL_API_KEY=ik_... \
 #     scripts/publish-portal.sh --version 0.10.0

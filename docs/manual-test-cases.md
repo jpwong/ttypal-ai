@@ -252,9 +252,11 @@ go build -trimpath -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 |---|---|---|---|
 | D01 | 列表与轮询 | 启动壳，另开 `ttypal client ... --headless` | 2 秒内出现会话；rx 随板子输出增长 |
 | D02 | 启动会话 | 从下拉框选端口和波特率，勾选允许输入，start | 当前 launcher 标签变成该会话的控制台标签；可输入 |
-| D03 | 默认只读 | 不勾允许输入启动 | 控制台标题显示 READ-ONLY，键盘输入不到板子 |
+| D03 | 默认可写 | 保持 Allow typing 勾选直接 start | 控制台显示 WRITE，键盘输入能到板子 |
+| D03a | 取消勾选 | 取消 Allow typing 后 start | 控制台显示 READ-ONLY，键盘输入不到板子 |
+| D03b | 勾选状态记忆 | attach 选 ro（自动取消勾选）再切回 rw；以及手动取消后切 ro/rw | 手动取消的勾选不会自己恢复；从未手动改过时切回 rw 会自动恢复勾选 |
 | D04 | 打开已有会话 | 对已有 `--web` 会话点 open | 新增（或聚焦）会话标签并显示控制台和历史，不再开原生窗口 |
-| D05 | 关闭主窗口即退出 | 关闭主窗口（有/没有本壳启动的会话） | 无会话时直接退出；有会话时弹窗保留/停止/取消 |
+| D05 | 关闭主窗口即退出 | 关闭主窗口（无会话 / 只有本窗口启动的会话 / 混有外部终端启动的会话） | 无会话时直接退出；有会话时逐个列出名称、端口、波特率、pid，外部会话标注来源；可选“全部关闭并退出”“保持运行并退出”“取消”；停止失败时不退出并显示原因 |
 | D06 | 关闭会话标签 | 关闭控制台标签 | 只关视图，会话仍在列表且板子继续运行 |
 | D16 | 多标签流程 | 启动后确认首个标签是 launcher；点 `+` 新建 launcher；配置并 start；再开一个会话 | 每次 start 只转换当前标签；多个会话标签同时存在，切换时控制台保持连接 |
 | D17 | 标签快捷键 | `Ctrl+T`、`Ctrl+W`、`Ctrl+Tab` | 新建 launcher、关闭当前标签、循环切换；关掉最后一个标签后自动出现新的 launcher 标签 |
@@ -269,13 +271,18 @@ go build -trimpath -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 | D26 | 结束后租约状态 | 控制台打开时从 Sessions 页 stop 会话 | 页面变红显示 `SESSION ENDED`；`OTHER TAB TYPING`/`take keyboard` 隐藏，不再出现点了没反应的按钮 |
 | D27 | 重新加载 | 会话仍存活时点会话页底部 `reload`；再 stop 后点一次 | 存活时重新取 `web-url` 并重连；stop 后显示 `Session ended` 并提示 reload 不能复活会话 |
 | D07 | 内核缺失/过旧 | `TTYPAL_BIN=/bin/false` 启动；或指向旧版 | 窗口仍打开，横幅显示可操作错误，start 禁用 |
-| D08 | 捆绑优先级 | `build/bin/` 放内核，`PATH` 放另一个版本 | 使用同目录内核；`TTYPAL_BIN` 可覆盖 |
+| D08 | 内核查找优先级 | 分别准备：`TTYPAL_BIN`、解包目录、壳同目录、`PATH` 四个不同版本 | 依次优先 `TTYPAL_BIN` > 解包副本 > 壳同目录 > `PATH`；每次启动日志打印实际使用的路径 |
 | D09 | 非 loopback 拒绝 | 手工把 discovery 的 `web` 改成非 loopback | open 失败，不开窗 |
 | D10 | 无控制台会话 | 列表里存在不带 `--web` 的会话 | open 按钮禁用并提示 |
-| D11 | AI/CLI 安装选项 | 安装时选择“安装给 AI/命令行使用” | `command -v ttypal` 成功；`ttypal version --json` 能力与壳一致；输出 skill 路径 |
-| D12 | AppImage 升级后 CLI | 移动/升级 AppImage 后再执行 `ttypal ls` | `~/.local/bin/ttypal` 仍可用且版本与新壳一致，skill 已刷新 |
-| D13 | 不安装 AI 选项 | 安装时只选 GUI | PATH 不变、不写 skill；桌面功能正常 |
-| D14 | 重复安装/卸载 | 重复执行 AI 安装，再卸载 | 幂等，无重复 PATH 项；卸载后无残留文件和 PATH 项 |
+| D11 | 首启自解包 | 清空 `~/.local/share/ttypal`，用新 `HOME` 启动发布包 | 首启解出 `ttypal` 和 `ttypal-launcher`；`command -v ttypal ttypal-launcher` 命中；`ttypal version --json` 与壳同版本 |
+| D12 | 升级后 CLI | 在同一 `HOME` 下换成新版本发布包启动，再执行 `ttypal version` | 解包副本和 skill 一起更新；PATH 里没有重复项；旧会话仍可 `ttypal ls` |
+| D13 | PATH 不可写降级 | 把 `PATH` 限制为只读目录后启动 | 窗口正常打开，横幅显示无法加入 PATH 的提示；桌面功能不受影响 |
+| D14 | 卸载与恢复 | `ttypal skill uninstall`，再手工删除解包目录和链接 | skill 恢复为之前的 `SKILL.md.bak`；没有残留 manifest/链接；卸载只删自己创建的文件 |
+| D30 | cskills 共存 | 用 `cskills add ttypal -g` 装好 skill 后启动发布包 | `SKILL.md` 变为内置版本；`.cskills-meta.json` 的 `fileHashes` 更新、`version`/链接不变；`cskills sync` 不报本地修改 |
+| D31 | 运行中升级 | 用解包副本跑着会话，换上新的发布包启动 | 运行中的文件无法替换时横幅提示，旧会话不受影响；停掉会话后再启动即更新 |
+| D32 | Windows 用户 PATH | 首次启动发布包，重开一个终端执行 `ttypal version` | `%LOCALAPPDATA%\ttypal\bin` 只出现一次；新终端能直接运行；不弹命令行窗口 |
+| D33 | 表单状态持久化 | 改端口/波特率/会话名/高级选项/勾选状态，关闭壳再启动 | 新窗口的 launcher 预填上次的值；端口已拔出时回退到 `auto` 或 `custom…` |
+| D34 | 新标签继承 | 改完设置后点 `+` 新建 launcher | 新标签与当前表单一致，而不是模板默认值 |
 | D15 | Windows 本地构建 | 按上面的 PowerShell 命令构建并启动 | 主窗口正常打开；start → 控制台标签 → stop → 关闭主窗口退出全流程通过，无残留会话 |
 | D28 | 无控制台窗口 | 在资源管理器双击 `ttypal-desktop.exe`，并执行 start/open/stop | 全程不弹出命令行窗口（包括启动时探测内核、轮询 `ls` 和停止会话） |
 | D29 | 窗口标题跟随标签 | 在 launcher 点 Start session，再切换到其他标签、切回会话标签 | 标题栏立即变为 `<会话名> — ttypal desktop`；launcher 标签显示 `New session — ttypal desktop` |

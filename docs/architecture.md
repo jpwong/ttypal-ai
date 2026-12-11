@@ -269,7 +269,9 @@ release build cross-compiles to arm64. At runtime the shell needs GTK 3 and
 WebKit2GTK 4.1 (`libgtk-3.so.0`, `libwebkit2gtk-4.1.so.0`), which every
 distribution from Ubuntu 20.04 / Debian 11 / RHEL 9 onwards ships. On Windows the
 same module builds with plain `go build` and the default WebView2 backend: no
-tags, cgo or GTK, and the bundled core next to the shell is `ttypal.exe`.
+tags, cgo or GTK. Release bundles embed the core and launcher
+(`-tags embedcore`) and extract them into the per-user data directory on first
+launch; only development builds keep `ttypal.exe` next to the shell.
 
 ## Headless sessions
 
