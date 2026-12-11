@@ -33,3 +33,6 @@ go.work.sum
 .idea/
 .vscode/
 .DS_Store
+
+# `go build ./...` inside desktop/ writes the executable here
+/desktop/desktop
