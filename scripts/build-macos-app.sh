@@ -6,11 +6,11 @@
 # from Linux, Windows or macOS. The shell resolves the core binary next to
 # itself, so Contents/MacOS carries both ttypal-desktop and ttypal.
 #
-# Output (default dist/macos):
+# Output (default build/macos):
 #
-#   dist/macos/arm64/ttypal.app
-#   dist/macos/amd64/ttypal.app
-#   dist/macos/ttypal_<version>_darwin_<arch>.zip
+#   build/macos/arm64/ttypal.app
+#   build/macos/amd64/ttypal.app
+#   build/macos/ttypal_<version>_darwin_<arch>.zip
 #
 # usage: scripts/build-macos-app.sh [--arch arm64|amd64|all] [--version V]
 #                                   [--bundle-id ID] [--out DIR] [--no-zip]
@@ -26,7 +26,7 @@ usage: scripts/build-macos-app.sh [options]
   --arch arm64|amd64|all  target architecture (default: all)
   --version VERSION       bundle version (default: git describe)
   --bundle-id ID          CFBundleIdentifier (default: com.jpwong.ttypal)
-  --out DIR               output directory (default: dist/macos)
+  --out DIR               output directory (default: build/macos)
   --no-zip                skip the release zip
   -h, --help              show this help
 EOF
@@ -35,7 +35,7 @@ EOF
 arch=all
 version=
 bundle_id=com.jpwong.ttypal
-out=$root/dist/macos
+out=$root/build/macos
 zip=1
 
 while [ $# -gt 0 ]; do

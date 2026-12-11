@@ -19,8 +19,9 @@ gitlab_urls:
 
 before:
   hooks:
-    # Produces dist/macos/*.zip; --clean wipes dist before hooks run.
-    - make macapp
+    # Produces build/macos/*.zip. Keep it outside dist: goreleaser requires
+    # dist to stay empty until it starts writing.
+    - ./scripts/build-macos-app.sh
 
 builds:
   - id: ttypal
@@ -122,7 +123,7 @@ release:
   # The desktop bundles are built by the before hook below and attached to the
   # same release.
   extra_files:
-    - glob: dist/macos/*.zip
+    - glob: build/macos/*.zip
 
 changelog:
   sort: asc

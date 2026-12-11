@@ -47,7 +47,7 @@ macOS build:
   too, so it cross-compiles from Linux to amd64 and arm64
 - the shell has to run from a `.app` bundle to get a dock entry and keyboard
   focus; `scripts/build-macos-app.sh` (or `make macapp`) builds
-  `dist/macos/<arch>/ttypal.app` with both binaries in `Contents/MacOS/`, an
+  `build/macos/<arch>/ttypal.app` with both binaries in `Contents/MacOS/`, an
   `Info.plist`, and a release zip per architecture
 - the release is unsigned, so a downloaded copy needs
   `xattr -dr com.apple.quarantine ttypal.app` before the first launch

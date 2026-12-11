@@ -255,7 +255,7 @@ discovery, serial permissions, `send`/`tail` usage and remote attach.
 ```bash
 make test        # go vet + go test
 make build       # dist/ttypal
-make macapp      # dist/macos/<arch>/ttypal.app
+make macapp      # build/macos/<arch>/ttypal.app
 make snapshot    # GoReleaser dry run
 make release     # tagged, clean tree, uploads to GitLab Releases
 ```

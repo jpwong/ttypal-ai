@@ -29,13 +29,13 @@ The desktop shell ships as `ttypal.app`. It cross-compiles from any host because
 the macOS backend is pure Go (no cgo, no Xcode):
 
 ```bash
-make macapp                # both architectures, into dist/macos
+make macapp                # both architectures, into build/macos
 scripts/build-macos-app.sh --arch arm64 --version 0.10.0
 ```
 
-Each bundle is written to `dist/macos/<arch>/ttypal.app`, with the shell and the
+Each bundle is written to `build/macos/<arch>/ttypal.app`, with the shell and the
 matching `ttypal` core in `Contents/MacOS/`; a release zip is written next to it
-as `dist/macos/ttypal_<version>_darwin_<arch>.zip`. The bundle is unsigned, so a
+as `build/macos/ttypal_<version>_darwin_<arch>.zip`. The bundle is unsigned, so a
 downloaded copy needs `xattr -dr com.apple.quarantine ttypal.app` before the
 first launch.
 

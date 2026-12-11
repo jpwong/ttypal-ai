@@ -30,9 +30,9 @@ install: build
 	install -m0755 dist/$(BINARY)-launcher $(DESTDIR)$(PREFIX)/bin/$(BINARY)-launcher
 
 clean:
-	rm -rf dist
+	rm -rf dist build
 
-# macOS desktop bundle: dist/macos/<arch>/ttypal.app plus release zips.
+# macOS desktop bundle: build/macos/<arch>/ttypal.app plus release zips.
 # Cross-compiles from any host; see scripts/build-macos-app.sh --help.
 macapp:
 	./scripts/build-macos-app.sh
