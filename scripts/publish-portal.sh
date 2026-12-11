@@ -132,7 +132,7 @@ all_targets="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 win
 if [ -z "$targets" ]; then
 	targets=$all_targets
 else
-	targets=${targets//,/ }
+	targets=$(printf '%s' "$targets" | tr ',' ' ')
 fi
 
 sha256_file() {

@@ -76,7 +76,7 @@ mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-for target in ${targets//,/ }; do
+for target in $(printf '%s' "$targets" | tr ',' ' '); do
 	os=${target%%/*}
 	arch=${target##*/}
 	name="ttypal-desktop_${version}_${os}_${arch}"
