@@ -64,8 +64,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$version" ]; then
-	version=$(git -C "$root" describe --tags --always 2>/dev/null | sed 's/^v//' || true)
-	[ -n "$version" ] || version=0.0.0-dev
+	version=$("$root/scripts/version.sh")
 fi
 
 module=$(cd "$root" && "$go" list -m)
