@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/url"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
 )
 
 // RunWebURL implements `ttypal web-url`: print the browser console address of a

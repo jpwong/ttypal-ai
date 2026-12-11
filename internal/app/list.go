@@ -8,7 +8,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/sessions"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/sessions"
 )
 
 type sessionRow struct {

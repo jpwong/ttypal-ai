@@ -15,14 +15,14 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
-	"github.com/jpwong/ttypal-ai/internal/connections"
-	"github.com/jpwong/ttypal-ai/internal/launcher"
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/remote"
-	"github.com/jpwong/ttypal-ai/internal/serial"
-	"github.com/jpwong/ttypal-ai/internal/sessions"
-	"github.com/jpwong/ttypal-ai/internal/version"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/connections"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/launcher"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/remote"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/serial"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/sessions"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version"
 )
 
 const (

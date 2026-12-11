@@ -7,7 +7,7 @@ import (
 	"io"
 	"sort"
 
-	"github.com/jpwong/ttypal-ai/internal/connections"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/connections"
 )
 
 // connectionRow is one relay profile. Tokens and token files stay out of the

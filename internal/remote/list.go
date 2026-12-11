@@ -6,8 +6,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/link"
-	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/link"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
 )
 
 // ListOptions describes one relay LIST_REQ.

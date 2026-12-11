@@ -11,16 +11,16 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
-	"github.com/jpwong/ttypal-ai/internal/bridge"
-	"github.com/jpwong/ttypal-ai/internal/connections"
-	"github.com/jpwong/ttypal-ai/internal/link"
-	"github.com/jpwong/ttypal-ai/internal/logging"
-	"github.com/jpwong/ttypal-ai/internal/remote"
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
-	"github.com/jpwong/ttypal-ai/internal/serial"
-	"github.com/jpwong/ttypal-ai/internal/session"
-	"github.com/jpwong/ttypal-ai/internal/version"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/bridge"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/connections"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/link"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/logging"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/remote"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/serial"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/session"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version"
 )
 
 // RunAttach implements `ttypal attach`: a remote endpoint as a normal session

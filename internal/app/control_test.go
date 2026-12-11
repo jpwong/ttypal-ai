@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
 )
 
 // ctlTestFlags mirrors the flags RunCtl registers, including the boolean

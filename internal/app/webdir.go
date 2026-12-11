@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
-	"github.com/jpwong/ttypal-ai/internal/sessions"
-	"github.com/jpwong/ttypal-ai/internal/web"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/sessions"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/web"
 )
 
 // RunWebDirectory implements `ttypal web`: a directory page for every live

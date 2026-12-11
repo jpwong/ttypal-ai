@@ -7,8 +7,8 @@ import (
 	"io"
 	"runtime"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/version"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version"
 )
 
 // Capabilities lists the machine-readable interfaces this build provides.

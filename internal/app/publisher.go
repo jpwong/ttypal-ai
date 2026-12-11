@@ -7,14 +7,14 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
-	"github.com/jpwong/ttypal-ai/internal/bridge"
-	"github.com/jpwong/ttypal-ai/internal/config"
-	"github.com/jpwong/ttypal-ai/internal/link"
-	"github.com/jpwong/ttypal-ai/internal/pump"
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
-	"github.com/jpwong/ttypal-ai/internal/serial"
-	"github.com/jpwong/ttypal-ai/internal/session"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/bridge"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/config"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/link"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/pump"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/serial"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/session"
 )
 
 // publisher owns the optional bridge connection for a client session and can

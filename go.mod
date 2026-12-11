@@ -1,4 +1,4 @@
-module github.com/jpwong/ttypal-ai
+module gitlab.gz.cvte.cn/lubo/system/ttypal
 
 go 1.22
 

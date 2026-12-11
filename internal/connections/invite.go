@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
 )
 
 // InvitePrefix is the pairing URL prefix.

@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jpwong/ttypal-ai/internal/connections"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/connections"
 )
 
 // RunPair imports a ttypal://pair/... invite into connections.toml.

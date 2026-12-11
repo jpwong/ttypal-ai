@@ -15,9 +15,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/relay"
-	"github.com/jpwong/ttypal-ai/internal/version"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/relay"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version"
 )
 
 // RunRelay implements `ttypal relay`. Only Linux is supported for this role.

@@ -6,7 +6,7 @@ package main
 import (
 	"os"
 
-	"github.com/jpwong/ttypal-ai/internal/launchui"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/launchui"
 )
 
 func main() {

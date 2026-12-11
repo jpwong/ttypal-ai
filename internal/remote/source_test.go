@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
 )
 
 func TestSourceAttachDataAndTX(t *testing.T) {

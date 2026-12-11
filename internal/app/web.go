@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/jpwong/ttypal-ai/internal/web"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/web"
 )
 
 // startWebGateway serves the read-only browser console for a running session.

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
 )
 
 // pipeDialer hands one end of net.Pipe to the client and runs serve on the

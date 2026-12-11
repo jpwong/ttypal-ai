@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/jpwong/ttypal-ai/internal/serial"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/serial"
 )
 
 // portRow is one detected serial port. `port` is the device name accepted by

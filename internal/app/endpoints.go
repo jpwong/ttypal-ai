@@ -8,9 +8,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/connections"
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/remote"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/connections"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/remote"
 )
 
 // endpointsResponse is the relay catalog for one connection profile. The

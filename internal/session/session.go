@@ -14,7 +14,7 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
 )
 
 // ErrClosed is returned when writing after the session stopped.

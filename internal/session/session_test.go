@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
 )
 
 type fakeDevice struct {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
 )
 
 // Row is one discovery record merged with its live API status.

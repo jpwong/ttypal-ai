@@ -23,7 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
 )
 
 // Fatal handshake errors: retrying cannot fix them.

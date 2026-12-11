@@ -13,8 +13,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/platform"
-	"github.com/jpwong/ttypal-ai/internal/serial"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/platform"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/serial"
 )
 
 func main() {

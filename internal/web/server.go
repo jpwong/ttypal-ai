@@ -40,9 +40,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
-	"github.com/jpwong/ttypal-ai/internal/session"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/session"
 )
 
 const (

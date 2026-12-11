@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/link"
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/link"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
 )
 
 // ErrOffline is returned by Write when the relay connection is down.

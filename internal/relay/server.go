@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
 )
 
 const (

@@ -1,4 +1,4 @@
-module github.com/jpwong/ttypal-ai/desktop
+module gitlab.gz.cvte.cn/lubo/system/ttypal/desktop
 
 go 1.26.0
 

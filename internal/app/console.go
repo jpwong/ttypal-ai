@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/jpwong/ttypal-ai/internal/session"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/session"
 )
 
 // quitByte is Ctrl-] in the raw console.

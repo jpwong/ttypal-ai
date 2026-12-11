@@ -11,7 +11,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jpwong/ttypal-ai/internal/app"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/app"
 )
 
 func main() {

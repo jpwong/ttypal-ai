@@ -3,8 +3,8 @@ package launchui
 import (
 	"testing"
 
-	"github.com/jpwong/ttypal-ai/internal/connections"
-	"github.com/jpwong/ttypal-ai/internal/launcher"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/connections"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/launcher"
 )
 
 func TestNewUIWithSavedRemoteMode(t *testing.T) {

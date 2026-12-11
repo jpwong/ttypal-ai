@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jpwong/ttypal-ai/internal/connections"
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/remote"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/connections"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/remote"
 )
 
 func TestRunEndpointsJSON(t *testing.T) {

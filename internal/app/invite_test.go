@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jpwong/ttypal-ai/internal/connections"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/connections"
 )
 
 func TestRunRelayInvite(t *testing.T) {

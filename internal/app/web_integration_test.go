@@ -13,11 +13,11 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/jpwong/ttypal-ai/internal/bridge"
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
-	"github.com/jpwong/ttypal-ai/internal/serial"
-	"github.com/jpwong/ttypal-ai/internal/session"
-	"github.com/jpwong/ttypal-ai/internal/version"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/bridge"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/serial"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/session"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version"
 )
 
 // webTestDevice is a byte source the gateway can subscribe to without a real

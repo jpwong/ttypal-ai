@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
 )
 
 func TestListOnConn(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jpwong/ttypal-ai/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
 )
 
 func startReloadServer(t *testing.T, cfg Config, tokens Tokens) (string, *Server) {

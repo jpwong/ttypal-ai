@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jpwong/ttypal-ai/internal/serial"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/serial"
 )
 
 func TestRunPortsJSON(t *testing.T) {

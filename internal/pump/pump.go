@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
 )
 
 // ErrOffline is returned by Write when no serial port is currently open.

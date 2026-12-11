@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/logging"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/logging"
 )
 
 // Settings is the launcher form, persisted between runs. It covers every flag

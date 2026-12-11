@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/config"
-	"github.com/jpwong/ttypal-ai/internal/link"
-	"github.com/jpwong/ttypal-ai/internal/protocol"
-	"github.com/jpwong/ttypal-ai/internal/pump"
-	"github.com/jpwong/ttypal-ai/internal/ringbuf"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/config"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/link"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/protocol"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/pump"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/ringbuf"
 )
 
 type fakeDevice struct {

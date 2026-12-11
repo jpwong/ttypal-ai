@@ -3,5 +3,5 @@ package version
 
 // Version is overridden with:
 //
-//	go build -ldflags "-X github.com/jpwong/ttypal-ai/internal/version.Version=1.2.3"
+//	go build -ldflags "-X gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version.Version=1.2.3"
 var Version = "0.1.0-dev"

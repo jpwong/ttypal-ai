@@ -6,8 +6,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/jpwong/ttypal-ai/internal/api"
-	"github.com/jpwong/ttypal-ai/internal/sessions"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/api"
+	"gitlab.gz.cvte.cn/lubo/system/ttypal/internal/sessions"
 )
 
 // RunStop implements `ttypal stop`: ask a session (foreground or headless) to
