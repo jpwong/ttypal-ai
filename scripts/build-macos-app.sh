@@ -81,8 +81,7 @@ arm64 | amd64 | all) ;;
 esac
 
 if [ -z "$version" ]; then
-	version=$(git -C "$root" describe --tags --always 2>/dev/null | sed 's/^v//' || true)
-	[ -n "$version" ] || version=0.0.0-dev
+	version=$("$root/scripts/version.sh")
 fi
 
 # CFBundleShortVersionString wants a dotted marketing version: drop the
