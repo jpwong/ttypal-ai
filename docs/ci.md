@@ -66,6 +66,11 @@ concurrent = 2
 `XDG_RUNTIME_DIR` must point at a writable directory: the API tests bind unix
 sockets there and reject session files that point outside it.
 
+Delete `~gitlab-runner/.bash_logout` after creating the account: Debian's
+`/etc/skel` version runs `clear_console`, which needs a tty and exits non-zero,
+so the login shell wrapping each job fails in its prepare step
+(`prepare environment: exit status 1`).
+
 The runner watches the project on its own; registration is a one-time step:
 
 ```bash
