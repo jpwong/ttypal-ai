@@ -21,13 +21,16 @@ type Manager struct {
 	// coreErr is non-nil when no usable core was found. The main window still
 	// opens so the user can read an actionable message instead of a crash.
 	coreErr error
+	// setup is a one-line install warning shown in the launcher banner.
+	setup string
 
 	mainWindow *application.WebviewWindow
 
 	mu    sync.Mutex
 	owned map[string]bool
 
-	quitting atomic.Bool
+	quitting   atomic.Bool
+	confirming atomic.Bool
 }
 
 func NewManager(core *Core, coreErr error) *Manager {
@@ -41,6 +44,11 @@ func NewManager(core *Core, coreErr error) *Manager {
 func (m *Manager) attach(app *application.App, mainWindow *application.WebviewWindow) {
 	m.app = app
 	m.mainWindow = mainWindow
+}
+
+// setSetup records the one-time install warning shown in the window.
+func (m *Manager) setSetup(text string) {
+	m.setup = strings.TrimSpace(text)
 }
 
 // setTitle mirrors the active tab name in the native window title.
@@ -70,10 +78,11 @@ type Status struct {
 	Protocol     int      `json:"protocol"`
 	Capabilities []string `json:"capabilities"`
 	Error        string   `json:"error"`
+	Setup        string   `json:"setup,omitempty"`
 }
 
 func (m *Manager) status() Status {
-	st := Status{Ready: m.core != nil}
+	st := Status{Ready: m.core != nil, Setup: m.setup}
 	if m.coreErr != nil {
 		st.Error = m.coreErr.Error()
 	}
@@ -241,48 +250,100 @@ func (m *Manager) ownedLive() []string {
 }
 
 // onMainClosing always leaves the application: closing the window is the exit
-// gesture. Running sessions started by the shell get an explicit three-way
-// choice instead of being orphaned or killed silently.
+// gesture. Every live session, including ones started outside this window, is
+// listed in an explicit choice instead of being orphaned or killed silently.
 func (m *Manager) onMainClosing(ev *application.WindowEvent) {
 	if m.quitting.Load() {
 		return
 	}
-	live := m.ownedLive()
-	if len(live) == 0 {
-		m.quitting.Store(true)
-		m.app.Quit()
+	if !m.confirming.CompareAndSwap(false, true) {
+		ev.Cancel() // a dialog is already open
 		return
 	}
+	// The session list comes from the core and can take a moment; keep the
+	// window open while it is read instead of blocking the close event.
 	ev.Cancel()
-	go m.confirmQuit(live)
+	go func() {
+		live, err := m.list()
+		if err != nil || len(live) == 0 {
+			m.quitting.Store(true)
+			m.app.Quit()
+			return
+		}
+		m.confirmQuit(live)
+	}()
 }
 
-func (m *Manager) confirmQuit(live []string) {
-	message := fmt.Sprintf(
-		"%d session(s) started by ttypal desktop are still running:\n\n%s\n\nKeep them running, or stop them before quitting?",
-		len(live), strings.Join(live, ", "))
+// quitMessage lists every live session with the details that identify it.
+func quitMessage(live []Session) string {
+	lines := make([]string, 0, len(live))
+	for _, s := range live {
+		detail := s.Port
+		if detail == "" {
+			detail = "unknown port"
+		}
+		if s.Baud > 0 {
+			detail += fmt.Sprintf(" @ %d", s.Baud)
+		}
+		if s.PID > 0 {
+			detail += fmt.Sprintf(" (pid %d)", s.PID)
+		}
+		if !s.Owned {
+			detail += " · started outside this window"
+		}
+		lines = append(lines, fmt.Sprintf("  • %s — %s", s.Name, detail))
+	}
+	return fmt.Sprintf("%d session(s) still running:\n\n%s\n\nStop all of them before quitting?",
+		len(live), strings.Join(lines, "\n"))
+}
 
+func (m *Manager) confirmQuit(live []Session) {
 	dialog := m.app.Dialog.Question().
 		SetTitle("Quit ttypal desktop").
-		SetMessage(message)
+		SetMessage(quitMessage(live))
 
-	keep := dialog.AddButton("Keep sessions & quit").SetAsDefault()
-	stop := dialog.AddButton("Stop sessions & quit")
-	dialog.AddButton("Cancel").SetAsCancel()
+	keep := dialog.AddButton("Keep running & quit").SetAsDefault()
+	stop := dialog.AddButton("Stop all & quit")
+	cancel := dialog.AddButton("Cancel").SetAsCancel()
 
+	cancel.OnClick(func() {
+		m.confirming.Store(false)
+	})
 	keep.OnClick(func() {
 		m.quitting.Store(true)
 		m.app.Quit()
 	})
 	stop.OnClick(func() {
-		go func() {
-			for _, name := range live {
-				_ = m.stop(name)
-			}
-			m.quitting.Store(true)
-			m.app.Quit()
-		}()
+		go m.stopAllAndQuit(live)
 	})
+	dialog.AttachToWindow(m.mainWindow).Show()
+}
+
+// stopAllAndQuit stops every listed session. A session that refuses to stop
+// keeps the window open, with the failures shown, instead of quitting while
+// the process is still there.
+func (m *Manager) stopAllAndQuit(live []Session) {
+	var failed []string
+	for _, s := range live {
+		if err := m.stop(s.Name); err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", s.Name, err))
+		}
+	}
+	if len(failed) > 0 {
+		m.confirming.Store(false)
+		m.showStopFailure(failed)
+		return
+	}
+	m.quitting.Store(true)
+	m.app.Quit()
+}
+
+func (m *Manager) showStopFailure(failed []string) {
+	dialog := m.app.Dialog.Error().
+		SetTitle("Could not stop sessions").
+		SetMessage("These sessions are still running:\n\n  " + strings.Join(failed, "\n  ") +
+			"\n\nThe window stays open so you can retry or quit with them running.")
+	dialog.AddButton("OK").SetAsDefault()
 	dialog.AttachToWindow(m.mainWindow).Show()
 }
 

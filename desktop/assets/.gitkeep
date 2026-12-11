@@ -1,0 +1,2 @@
+# scripts/build-desktop.sh drops the per-target core and launcher here before
+# building the shell with the embedcore tag.

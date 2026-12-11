@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -165,5 +166,35 @@ func TestManagerWithoutCore(t *testing.T) {
 	}
 	if _, err := m.pair(PairRequest{Invite: "x"}); err == nil {
 		t.Fatal("pair without a core should fail")
+	}
+}
+
+func TestQuitMessageListsEveryLiveSession(t *testing.T) {
+	live := []Session{
+		{Name: "board", Port: "/dev/ttyUSB0", Baud: 115200, PID: 42, Live: true, Owned: true},
+		{Name: "lab-pc_sv15", Port: "/dev/ttyS1", Baud: 1500000, PID: 43, Live: true},
+		{Name: "no-port", Live: true, Owned: true},
+	}
+	message := quitMessage(live)
+	for _, want := range []string{
+		"3 session(s) still running",
+		"board — /dev/ttyUSB0 @ 115200 (pid 42)",
+		"lab-pc_sv15 — /dev/ttyS1 @ 1500000 (pid 43) · started outside this window",
+		"no-port — unknown port",
+		"Stop all of them before quitting?",
+	} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("quitMessage missing %q:\n%s", want, message)
+		}
+	}
+	if strings.Contains(message, "board — /dev/ttyUSB0 @ 115200 (pid 42) · started") {
+		t.Fatalf("owned session marked as external:\n%s", message)
+	}
+}
+
+func TestQuitMessageSingleSession(t *testing.T) {
+	message := quitMessage([]Session{{Name: "board", Port: "/dev/ttyUSB0", Baud: 115200, Live: true}})
+	if !strings.Contains(message, "1 session(s)") {
+		t.Fatalf("message = %q", message)
 	}
 }

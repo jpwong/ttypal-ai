@@ -3,8 +3,9 @@
 #
 # The desktop shell uses Wails' purego backend on macOS, so the Cocoa/WebKit
 # libraries are opened at runtime: CGO stays off and the bundle cross-compiles
-# from Linux, Windows or macOS. The shell resolves the core binary next to
-# itself, so Contents/MacOS carries both ttypal-desktop and ttypal.
+# from Linux, Windows or macOS. The shell embeds the core and the launcher, so
+# Contents/MacOS carries only ttypal-desktop; both tools are extracted to
+# ~/Library/Application Support/ttypal/bin on first launch.
 #
 # Output (default build/macos):
 #
@@ -98,25 +99,30 @@ build_arch() {
 	bundle=$dest/ttypal.app
 	macos=$bundle/Contents/MacOS
 	resources=$bundle/Contents/Resources
+	assets=$root/desktop/assets
 
 	rm -rf "$dest"
-	mkdir -p "$macos" "$resources"
-
-	echo "building desktop shell darwin/$a"
-	(
-		cd "$root/desktop"
-		CGO_ENABLED=0 GOOS=darwin GOARCH=$a \
-			"$go" build -tags purego -trimpath -ldflags "-s -w" \
-			-o "$macos/ttypal-desktop" .
-	)
+	mkdir -p "$macos" "$resources" "$assets"
 
 	echo "building core darwin/$a"
 	(
 		cd "$root"
 		CGO_ENABLED=0 GOOS=darwin GOARCH=$a \
 			"$go" build -trimpath -ldflags "$ldflags_core" \
-			-o "$macos/ttypal" ./cmd/ttypal
+			-o "$assets/ttypal" ./cmd/ttypal
+		CGO_ENABLED=0 GOOS=darwin GOARCH=$a \
+			"$go" build -trimpath -ldflags "$ldflags_core" \
+			-o "$assets/ttypal-launcher" ./cmd/ttypal-launcher
 	)
+
+	echo "building desktop shell darwin/$a"
+	(
+		cd "$root/desktop"
+		CGO_ENABLED=0 GOOS=darwin GOARCH=$a \
+			"$go" build -tags "purego embedcore" -trimpath -ldflags "-s -w" \
+			-o "$macos/ttypal-desktop" .
+	)
+	rm -f "$assets/ttypal" "$assets/ttypal-launcher"
 
 	cat >"$bundle/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -153,7 +159,7 @@ EOF
 	printf 'APPL????' >"$bundle/Contents/PkgInfo"
 	cp "$root/LICENSE" "$resources/LICENSE"
 
-	chmod 0755 "$macos/ttypal-desktop" "$macos/ttypal"
+	chmod 0755 "$macos/ttypal-desktop"
 
 	if command -v plutil >/dev/null 2>&1; then
 		plutil -lint "$bundle/Contents/Info.plist" >/dev/null

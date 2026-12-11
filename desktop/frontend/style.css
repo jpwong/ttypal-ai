@@ -492,6 +492,7 @@ textarea {
   border-radius: 4px;
   background: var(--bg);
   color: var(--bright);
+  caret-color: var(--accent);
   font: inherit;
 }
 
