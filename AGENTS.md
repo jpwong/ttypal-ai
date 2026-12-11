@@ -82,7 +82,16 @@ and cross-compiles to arm64; at runtime it wants GTK 3 + WebKit2GTK 4.1. On Wind
 `go build -ldflags "-H windowsgui"` so it runs as a GUI binary without a console
 window (WebView2 backend, no tags or cgo). The macOS shell is pure Go too, so
 `make macapp` (or `scripts/build-macos-app.sh`) cross-compiles `ttypal.app` for
-amd64 and arm64 from any host. See [desktop/README.md](desktop/README.md).
+amd64 and arm64 from any host.
+
+`scripts/build-desktop.sh` produces the release bundle: it builds `ttypal` and
+`ttypal-launcher` per target, drops them into `desktop/assets/` and compiles the
+shell with `-tags embedcore`, so the download is one executable. On first launch
+the shell extracts both tools into the per-user data directory, links them into
+`PATH`, and runs `ttypal skill install`. `make -C desktop build` keeps the
+development layout (core next to the shell, nothing embedded). The desktop
+bundle is the default download; the standalone CLI archives remain for servers,
+CI and relay hosts. See [desktop/README.md](desktop/README.md).
 
 ### Documentation maintenance
 

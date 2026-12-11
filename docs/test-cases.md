@@ -236,7 +236,7 @@ bridge/relay 配置。
 | `TestWebURLNoToken` | `--no-token` 只输出裸 URL |
 | `TestWebURLWithoutConsoleExplainsTheFlag` | 会话没有 `--web` 时退出 1 并提示加 `--web` |
 | `TestListJSONExposesWebWithoutToken` | `ls --json` 带 `web`，且绝不输出 token |
-| `TestVersionJSONListsCapabilities` | `version --json` 的字段和 capabilities 列表（含 `ports-json`、`defaults-json`） |
+| `TestVersionJSONListsCapabilities` | `version --json` 的字段和 capabilities 列表（含 `ports-json`、`defaults-json`、`skill-install`） |
 | `TestRunPortsJSON` | `ports --json` 输出设备名和 USB 元数据 |
 | `TestRunPortsText` | 默认输出一行一个设备名 |
 | `TestRunPortsEmptyListIsArray` | 没有串口时输出 `[]` 而不是 null |
@@ -260,6 +260,11 @@ bridge/relay 配置。
 | `TestRelayCredentialRevokeRefusesSharedFile` | 拒绝删除含多凭证的文件 |
 | `TestRunRelayReload` | `relay reload` 读取 pid 并发送信号 |
 | `TestParseScopes` | `platform/endpoint[@ro|@rw]` 解析 |
+| `TestSkillInstallCreatesCanonicalAndLinks` | `skill install` 写 `~/.agents/skills/ttypal/SKILL.md` 和 manifest，只给已存在的 harness 目录建链接；第二次安装不重写；`status` 报 up_to_date/managed_by=ttypal |
+| `TestSkillInstallOverwritesCSkillsCopy` | cskills 管理的旧副本被覆盖，`SKILL.md.bak` 保留旧内容，`.cskills-meta.json` 只更新 `fileHashes`/`updatedAt`，`version` 不变 |
+| `TestSkillUninstallRemovesOnlyManagedFiles` | 卸载删除链接、文件和 manifest，保留 harness 目录本身 |
+| `TestSkillInstallAdoptsForeignLink` | harness 目录里指向别处的旧链接被改指到 canonical 目录 |
+| `TestSkillInstallSkipsUnchangedState` | 内容、manifest 和 cskills `fileHashes` 都一致时，二次安装不重写任何文件（mtime 不变） |
 
 ## internal/web
 
@@ -371,4 +376,14 @@ loopback 判定照常运行。
 | `TestIsLoopbackHost` | localhost/127.0.0.1/::1 判定 |
 | `TestManagerTracksOwnedSessions` | 只列出 live；启动后标记 owned；`Console` / `Ports` / `Defaults` / `Connections` / `Endpoints` / `Pair` 返回内核结果；停止后从 owned 移除；`ownedLive` 取交集 |
 | `TestManagerWithoutCore` | 找不到内核时 status/list/start/Console/Ports/Defaults/Connections/Endpoints/Pair 都返回可读错误，窗口不崩 |
+| `TestInstallPayloadsSkipsUnchangedFile` | 内嵌载荷写入为 0755；内容不变时第二次安装不改 mtime |
+| `TestInstallPayloadsKeepsFileThatCannotBeReplaced` | 目标无法替换（模拟运行中的 exe）时保留旧文件并给出警告，不中断启动 |
+| `TestExposeOnPathLinksIntoWritableDirectory` | 在 PATH 中第一个可写目录建软链并让 `LookPath` 命中；第二次启动不重复建链、不产生警告 |
+| `TestExposeOnPathReplacesUnmanagedFile` | PATH 目录里已有的手工 `ttypal` 被改名为 `.bak` 并换成软链；备份路径以 note 返回，不算 warning |
+| `TestExposeOnPathReportsReadOnlyPATH` | PATH 全部不可写时给出降级警告（root 跳过） |
+| `TestSetupNotice` | 无警告时横幅为空；有警告时合并成一行 |
+| `TestQuitMessageListsEveryLiveSession` | 退出弹窗列出所有存活会话的名称/端口/波特率/pid，并标注非本窗口启动的会话 |
+| `TestQuitMessageSingleSession` | 单个会话的文案与数量正确 |
+| `TestSettingsRoundTrip` | 表单设置写入 `desktop.json`（0600）后能原样读回 |
+| `TestSettingsIgnoresCorruptFile` | 配置文件损坏时返回空设置，启动不受影响 |
 | `TestLiveSession`（`integration` tag） | 真串口：真实 start/list/web-url/stop（Linux 用 `TTYPAL_TEST_PORT=/dev/ttyUSB3`，Windows 用 `COM5`） |

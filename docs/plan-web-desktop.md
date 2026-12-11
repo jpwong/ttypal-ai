@@ -275,48 +275,42 @@ desktop/              独立 module, go 1.26, module .../ttypal-ai/desktop
 | Windows | NSIS/MSI；WebView2 采用“缺失时给出下载链接”而不是内嵌；未签名需在文档写明 SmartScreen |
 | Linux | AppImage + deb；GTK4/WebKitGTK 依赖写进包信息；CI 用 ubuntu-24.04 构建 |
 
-### AI/CLI 安装（所有打包方式必做）
+### AI/CLI 安装（已实现：随壳自动安装）
 
-只装桌面壳会让 AI 找不到 `ttypal` 命令，也拿不到当前版本的 skill。因此
-**deb/rpm、AppImage、Windows 安装器和便携 tarball 都必须提供“安装给 AI/命令行使用”
-的选项**，不能只装 GUI：
+只装桌面壳会让 AI 找不到 `ttypal` 命令，也拿不到当前版本的 skill。实现方式
+是把 `ttypal`、`ttypal-launcher` 和 skill 一起内嵌进 `ttypal-desktop`，不再提供
+“是否安装给 AI”的选项：下载一个文件，首启即完成安装。
 
-- **内核落到 PATH**：
-  - deb/rpm：`/usr/bin/ttypal` 与壳同包同版本。
-  - AppImage/便携包：把 `usr/bin/ttypal` **复制**到 `~/.local/bin/ttypal`
-    （不能软链到 AppImage 临时挂载点）；需要时询问后再把该目录加入 PATH，
-    不静默修改 shell 配置。
-  - Windows：复制到 `%LOCALAPPDATA%\ttypal\bin\ttypal.exe` 并加入用户 PATH。
-- **skill 一起安装/刷新**：把包内的 `SKILL.md` 放到稳定目录并输出路径；
-  用户改过的 skill 不静默覆盖，按版本目录加指针或先确认。
-- **安装后自检**：执行 `ttypal version --json`，确认 `ls-json`、`web`、
-  `web-url`、`web-write` 等能力与壳一致；再确认 skill 中列出当前命令。
-- **升级同步**：壳更新时刷新 CLI 副本和 skill，或至少提示版本不一致；
-  CLI 与壳必须同 tag，避免协议/参数漂移。
-- **可卸载**：记录安装清单，卸载只删除安装器添加的文件和 PATH 项。
-
-计划提供无 GUI 的入口，供安装器和 AppImage 首次运行调用：
-
-```text
-ttypal-desktop --install-cli [--prefix DIR] [--skill-dir DIR] [--yes]
-ttypal-desktop --uninstall-cli
-```
+- **内嵌**：`scripts/build-desktop.sh` 为同一目标构建 core 和 launcher，放进
+  `desktop/assets/`，用 `-tags embedcore` 编进壳；发布物只剩一个可执行文件。
+- **解包**：`~/.local/share/ttypal/bin`（Windows `%LOCALAPPDATA%\ttypal\bin`，
+  macOS `~/Library/Application Support/ttypal/bin`）。每次启动比对 SHA-256，
+  变了才原子替换；运行中的文件（Windows）保留并下次重试。
+- **PATH**：Linux/macOS 在 PATH 中第一个可写目录建软链（优先 `~/.local/bin`）；
+  Windows 把解包目录追加到 `HKCU\Environment\Path` 并广播；失败只提示，不阻塞。
+- **skill**：`ttypal skill install`（随内核发布），写到
+  `~/.agents/skills/ttypal/SKILL.md`，仅给已存在的 harness 目录建链接；
+  团队 registry（cskills）管理的副本由二进制覆盖并刷新其 `fileHashes`。
+- **自检与升级**：解包后立即执行 `version --json` 探测能力；壳版本变化时
+  CLI 和 skill 同步刷新，旧会话不受影响。
+- **可卸载**：`ttypal skill uninstall` + 删除解包目录/链接；壳记录自己创建的
+  链接，cskills 创建的不动。
 
 验收：
 
-1. 新机器选择“安装给 AI”后，新终端能直接 `command -v ttypal`、
+1. 全新机器只下载桌面包，首启后新终端能直接 `command -v ttypal`、
    `ttypal version --json`、`ttypal ls/send/tail/ctl`；skill 可被发现。
-2. AppImage 移动或升级后，`~/.local/bin/ttypal` 仍可用且版本与壳一致。
-3. 不选该选项时只装 GUI，不改 PATH、不写 skill。
-4. 重复安装幂等：不重复 PATH 项，不覆盖用户修改过的 skill。
-5. 卸载后没有残留文件或 PATH 项。
+2. 升级后解包副本和 skill 版本与新壳一致；运行中的会话不断开。
+3. PATH 不可写或安装失败时窗口仍可用，横幅给出可操作提示。
+4. 重复启动幂等：不重写未变化的文件、不重复 PATH 项。
+5. 卸载后没有自己创建的残留文件或链接；cskills 管理的部分保持可同步。
 
 ### 验收
 
 - 关闭主窗口即退出；本壳启动的会话仍存活时，询问保留还是停止。
 - 关闭会话标签只关视图，会话继续跑。
 - 壳启动时若 `ttypal` 不存在或过旧，给出可操作的提示。
-- 每种安装方式都提供“安装给 AI/命令行使用”的选项（见上），装完 CLI 在 PATH、skill 已刷新。
+- 桌面包首启后 CLI 在 PATH、skill 已刷新（见上）。
 - 更新后 `ttypal` 与壳版本一致（打包阶段）。
 - CI：核心 job（Go 1.22）与壳 job（Linux cgo）互不阻塞。
 
