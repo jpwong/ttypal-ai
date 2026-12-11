@@ -1,13 +1,26 @@
 # GoReleaser configuration.
 #
 #   make snapshot        # local dry run, no upload
-#   make release         # needs a clean tree + a pushed tag; uploads to GitHub
+#   make release         # needs a clean tree + a pushed tag; uploads to GitLab
 #
 # The version is injected from the git tag (v0.10.0 -> 0.10.0), so the tree has
 # no version number to bump: see AGENTS.md "Release Workflow".
 version: 2
 
 project_name: ttypal
+
+# Self-hosted GitLab (gitlab.gz.cvte.cn). The API token is GITLAB_TOKEN; the
+# release job in .gitlab-ci.yml supplies it. The project uses a project access
+# token, so artifacts go through the package registry instead of attachments.
+gitlab_urls:
+  api: https://gitlab.gz.cvte.cn/api/v4/
+  download: https://gitlab.gz.cvte.cn
+  use_package_registry: true
+
+before:
+  hooks:
+    # Produces dist/macos/*.zip; --clean wipes dist before hooks run.
+    - make macapp
 
 builds:
   - id: ttypal
@@ -19,7 +32,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X github.com/jpwong/ttypal-ai/internal/version.Version={{ .Version }}
+      - -X gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version.Version={{ .Version }}
     goos:
       - linux
       - darwin
@@ -37,7 +50,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X github.com/jpwong/ttypal-ai/internal/version.Version={{ .Version }}
+      - -X gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version.Version={{ .Version }}
     goos:
       - linux
       - darwin
@@ -73,7 +86,7 @@ nfpms:
   - id: ttypal
     package_name: ttypal
     vendor: ttypal
-    homepage: https://github.com/jpwong/ttypal-ai
+    homepage: https://gitlab.gz.cvte.cn/lubo/system/ttypal
     maintainer: ttypal
     description: |-
       Serial console tool for humans and AI agents.
@@ -83,7 +96,7 @@ nfpms:
       - deb
       - rpm
     bindir: /usr/bin
-    builds:
+    ids:
       - ttypal
       - ttypal-launcher
     contents:
@@ -95,7 +108,10 @@ nfpms:
         dst: /usr/lib/systemd/system/ttypal-relay.service
 
 release:
-  draft: false
+  # lubo/system is the subgroup, ttypal the project.
+  gitlab:
+    owner: lubo/system
+    name: ttypal
   prerelease: auto
   footer: |
     Verify the download with:
@@ -103,6 +119,10 @@ release:
     Windows bridge: unzip, copy ttypal-bridge.toml.example to
     ttypal-bridge.toml, fill in platform.id / endpoint.id / relay.url / token, then run
     `ttypal.exe bridge --config ttypal-bridge.toml`.
+  # The desktop bundles are built by the before hook below and attached to the
+  # same release.
+  extra_files:
+    - glob: dist/macos/*.zip
 
 changelog:
   sort: asc

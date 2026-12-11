@@ -40,16 +40,18 @@ The test packages mirror the code:
 ## Release workflow
 
 The version is **not** stored in the source tree. GoReleaser injects it from the
-git tag with `-X github.com/jpwong/ttypal-ai/internal/version.Version=...`, so
+git tag with `-X gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version.Version=...`, so
 there is no version file to bump.
 
 1. `make test` — all checks pass.
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. `.github/workflows/release.yml` runs vet/test and publishes archives,
-   checksums and deb/rpm packages. `ttypal version` and `ttypal --version` then
-   print `X.Y.Z`.
+2. `git tag vX.Y.Z && git push gitlab vX.Y.Z`. GitLab is the source of truth;
+   the GitHub repository is a manual mirror and its workflow only runs tests.
+3. The tag pipeline in `.gitlab-ci.yml` runs vet/test and then
+   `goreleaser release`, publishing archives, checksums, deb/rpm packages and
+   the macOS `.app` bundles as a GitLab Release. `ttypal version` and
+   `ttypal --version` then print `X.Y.Z`.
 4. For a release by hand: `make release` (requires a clean tree and a tag on
-   `HEAD`).
+   `HEAD`) with `GITLAB_TOKEN` in the environment.
 
 ## Conventions
 
@@ -90,6 +92,7 @@ implementation only.
 ## Documentation index
 
 - [docs/architecture.md](docs/architecture.md) — package layout and design decisions
+- [docs/ci.md](docs/ci.md) — GitLab pipeline and build-runner layout
 - [docs/manual.md](docs/manual.md) — user manual (install, sessions, raw console, API, remote)
 - [docs/remote-serial-design.md](docs/remote-serial-design.md) — relay/bridge/attach design
 - [docs/linux.md](docs/linux.md), [docs/macos.md](docs/macos.md) — platform setup

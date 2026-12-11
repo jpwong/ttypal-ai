@@ -29,20 +29,24 @@ device over TLS.
 
 ## Install
 
-Prebuilt archives are published on GitHub Releases for `linux/amd64`,
+Prebuilt archives are published on GitLab Releases for `linux/amd64`,
 `linux/arm64`, `darwin/amd64`, `darwin/arm64` and `windows/amd64`:
 
 ```bash
 version=0.10.0
-curl -LO "https://github.com/jpwong/ttypal-ai/releases/download/v${version}/ttypal_${version}_linux_amd64.tar.gz"
+curl -LO "https://gitlab.gz.cvte.cn/lubo/system/ttypal/-/releases/v${version}/downloads/ttypal_${version}_linux_amd64.tar.gz"
 tar xzf "ttypal_${version}_linux_amd64.tar.gz"
 sudo install -m 0755 ttypal ttypal-launcher /usr/local/bin/
 sha256sum -c checksums.txt --ignore-missing
 ```
 
+The GitLab project is private: downloading a release or running `go install`
+needs an account with access. `GOPRIVATE` keeps the module proxy from trying to
+fetch it, and git uses the usual credentials (SSH key or `~/.netrc`).
+
 ```bash
 # Or build from source (Go 1.22+):
-go install github.com/jpwong/ttypal-ai/cmd/ttypal@latest
+GOPRIVATE=gitlab.gz.cvte.cn go install gitlab.gz.cvte.cn/lubo/system/ttypal/cmd/ttypal@latest
 
 # Or from a checkout:
 make build && sudo make install
@@ -251,8 +255,9 @@ discovery, serial permissions, `send`/`tail` usage and remote attach.
 ```bash
 make test        # go vet + go test
 make build       # dist/ttypal
+make macapp      # dist/macos/<arch>/ttypal.app
 make snapshot    # GoReleaser dry run
-make release     # tagged, clean tree, uploads to GitHub Releases
+make release     # tagged, clean tree, uploads to GitLab Releases
 ```
 
 Package layout and design decisions: [docs/architecture.md](docs/architecture.md).

@@ -5,9 +5,9 @@ ttypal runs natively on Linux and is the primary development platform.
 ## Install
 
 ```bash
-# GitHub Releases (pin the version you need)
+# GitLab Releases (pin the version you need)
 version=0.10.0
-curl -LO "https://github.com/jpwong/ttypal-ai/releases/download/v${version}/ttypal_${version}_linux_amd64.tar.gz"
+curl -LO "https://gitlab.gz.cvte.cn/lubo/system/ttypal/-/releases/v${version}/downloads/ttypal_${version}_linux_amd64.tar.gz"
 tar xzf "ttypal_${version}_linux_amd64.tar.gz"
 sudo install -m 0755 ttypal ttypal-launcher /usr/local/bin/
 sha256sum -c checksums.txt --ignore-missing
@@ -15,7 +15,7 @@ sha256sum -c checksums.txt --ignore-missing
 
 ```bash
 # Or with the Go toolchain
-go install github.com/jpwong/ttypal-ai/cmd/ttypal@latest
+GOPRIVATE=gitlab.gz.cvte.cn go install gitlab.gz.cvte.cn/lubo/system/ttypal/cmd/ttypal@latest
 
 # Or from a checkout
 make build

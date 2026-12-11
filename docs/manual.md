@@ -31,14 +31,14 @@ ttypal version          print the version
 ## Install
 
 ```bash
-# GitHub Releases
+# GitLab Releases
 version=0.10.0
-curl -LO "https://github.com/jpwong/ttypal-ai/releases/download/v${version}/ttypal_${version}_linux_amd64.tar.gz"
+curl -LO "https://gitlab.gz.cvte.cn/lubo/system/ttypal/-/releases/v${version}/downloads/ttypal_${version}_linux_amd64.tar.gz"
 tar xzf "ttypal_${version}_linux_amd64.tar.gz"
 sudo install -m 0755 ttypal ttypal-launcher /usr/local/bin/
 
 # Go toolchain
-go install github.com/jpwong/ttypal-ai/cmd/ttypal@latest
+GOPRIVATE=gitlab.gz.cvte.cn go install gitlab.gz.cvte.cn/lubo/system/ttypal/cmd/ttypal@latest
 
 # Checkout
 make build && sudo make install

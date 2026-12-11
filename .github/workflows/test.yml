@@ -1,0 +1,39 @@
+name: test
+
+# This repository is a mirror: releases are built by GitLab CI, so GitHub only
+# verifies that the mirrored code still vets and tests. Publishing here would
+# race with the GitLab release, so there is no release job.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: go vet + test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: desktop vet + test
+        working-directory: desktop
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test -tags purego,gtk3 ./...

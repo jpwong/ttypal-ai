@@ -1,7 +1,7 @@
 BINARY   := ttypal
 PREFIX   ?= /usr/local
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//')
-LDFLAGS  := -s -w -X github.com/jpwong/ttypal-ai/internal/version.Version=$(VERSION)
+LDFLAGS  := -s -w -X gitlab.gz.cvte.cn/lubo/system/ttypal/internal/version.Version=$(VERSION)
 GORELEASER ?= goreleaser
 
 .PHONY: all build vet test fmt install clean snapshot release version dist macapp

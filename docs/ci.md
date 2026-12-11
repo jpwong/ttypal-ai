@@ -1,0 +1,79 @@
+# Continuous integration
+
+GitLab (`gitlab.gz.cvte.cn/lubo/system/ttypal`) is the source of truth and the
+only place that publishes releases. The GitHub repository is a manual mirror;
+its workflow only runs the tests.
+
+## Pipeline
+
+`.gitlab-ci.yml` has two stages:
+
+| Stage | When | What |
+|-------|------|------|
+| `test` | merge requests, branches, tags | `make test` and `make -C desktop test` |
+| `release` | `v*` tags | `goreleaser release --clean` |
+
+`GIT_DEPTH` is `0` so goreleaser can build a changelog between tags. The release
+job uploads to the project's package registry (`use_package_registry`) and
+attaches the macOS `.app` zips built by the `before` hook (`make macapp`), so a
+tag produces:
+
+- `ttypal_<version>_{linux,darwin,windows}_{amd64,arm64}` archives
+- `checksums.txt`
+- `ttypal_<version>_linux_{amd64,arm64}.{deb,rpm}`
+- `ttypal_<version>_darwin_{amd64,arm64}.zip` (the `.app` bundles)
+
+The release job needs a `GITLAB_TOKEN` variable: a project access token with the
+`api` scope, stored as a protected and masked CI/CD variable. `v*` tags are
+protected so tag pipelines can read it.
+
+## Runner
+
+The runner is a shell executor on the RK3588 build host (`linux-arm64` tag).
+Shell executor keeps the Go toolchain, module cache and build cache native, so
+no container registry is involved.
+
+The host needs Go 1.26 in `/usr/local/go`, `goreleaser`, `git`, `make` and
+either `zip` or `python3` (the macOS bundle fallback). The runner runs as an
+unprivileged `gitlab-runner` system user that owns the build disk:
+
+```
+/mnt/build/builds                      job checkouts
+/mnt/build/cache/gitlab-runner         module and build caches
+/mnt/build/run                         XDG_RUNTIME_DIR for unix-socket tests
+/mnt/build/artifacts                   manual inspection
+```
+
+`/etc/gitlab-runner/config.toml`:
+
+```toml
+concurrent = 2
+
+[[runners]]
+  name = "rk3588-build-01"
+  url = "https://gitlab.gz.cvte.cn"
+  executor = "shell"
+  builds_dir = "/mnt/build/builds"
+  cache_dir = "/mnt/build/cache/gitlab-runner"
+  environment = [
+    "GOCACHE=/mnt/build/cache/gitlab-runner/gocache",
+    "GOMODCACHE=/mnt/build/cache/gitlab-runner/gomodcache",
+    "GOPATH=/mnt/build/cache/gitlab-runner/gopath",
+    "XDG_RUNTIME_DIR=/mnt/build/run",
+  ]
+```
+
+`XDG_RUNTIME_DIR` must point at a writable directory: the API tests bind unix
+sockets there and reject session files that point outside it.
+
+The runner watches the project on its own; registration is a one-time step:
+
+```bash
+sudo gitlab-runner register --non-interactive \
+  --url https://gitlab.gz.cvte.cn \
+  --token "$RUNNER_TOKEN" \
+  --executor shell
+```
+
+Tags, description and "run untagged jobs" are set on the runner in GitLab, not
+by the register command.

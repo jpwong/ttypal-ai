@@ -1,6 +1,6 @@
 [Unit]
 Description=ttypal serial relay
-Documentation=https://github.com/jpwong/ttypal-ai/blob/main/README.md
+Documentation=https://gitlab.gz.cvte.cn/lubo/system/ttypal/blob/main/README.md
 After=network-online.target
 Wants=network-online.target
 
