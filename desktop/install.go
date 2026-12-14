@@ -97,11 +97,12 @@ func installPayloads(dir string, payloads []corePayload, read func(corePayload) 
 	}
 	var files, warnings []string
 	for _, payload := range payloads {
-		target := filepath.Join(dir, payload.name)
+		target := filepath.Join(dir, installedName(payload.name))
 		data, err := read(payload)
 		if err != nil {
 			return files, warnings, fmt.Errorf("%s: %w", payload.name, err)
 		}
+		removeLegacyName(dir, payload.name)
 		want := hashBytes(data)
 		if current, err := hashFile(target); err == nil && current == want {
 			files = append(files, target)
@@ -123,9 +124,29 @@ func installPayloads(dir string, payloads []corePayload, read func(corePayload) 
 func payloadNames(payloads []corePayload) []string {
 	names := make([]string, 0, len(payloads))
 	for _, payload := range payloads {
-		names = append(names, payload.name)
+		names = append(names, installedName(payload.name))
 	}
 	return names
+}
+
+// installedName is the file name a payload gets on disk. Windows cannot run a
+// file without an extension through os/exec, so the embedded "ttypal" becomes
+// "ttypal.exe" there.
+func installedName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+// removeLegacyName drops the extensionless copy older Windows bundles wrote.
+// It is best effort: a running file cannot be deleted and the .exe name is what
+// the shell uses from now on.
+func removeLegacyName(dir, name string) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	_ = os.Remove(filepath.Join(dir, name))
 }
 
 // managedDataDir is the per-user data directory the release bundle owns.

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func TestInstallPayloadsSkipsUnchangedFile(t *testing.T) {
 	if err != nil || len(warnings) != 0 {
 		t.Fatalf("installPayloads: %v, warnings %v", err, warnings)
 	}
-	target := filepath.Join(dir, "ttypal")
+	target := filepath.Join(dir, installedName("ttypal"))
 	if len(files) != 1 || files[0] != target {
 		t.Fatalf("files = %v", files)
 	}
@@ -27,7 +28,8 @@ func TestInstallPayloadsSkipsUnchangedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm()&0o111 == 0 {
+	// Windows has no executable permission bit; Chmod only toggles read-only.
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("mode = %v, want executable", info.Mode())
 	}
 
@@ -50,7 +52,7 @@ func TestInstallPayloadsSkipsUnchangedFile(t *testing.T) {
 
 func TestInstallPayloadsKeepsFileThatCannotBeReplaced(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "ttypal")
+	target := filepath.Join(dir, installedName("ttypal"))
 	// A non-empty directory cannot be replaced by a rename, which is how a
 	// running Windows executable behaves.
 	if err := os.MkdirAll(filepath.Join(target, "child"), 0o755); err != nil {
@@ -65,6 +67,35 @@ func TestInstallPayloadsKeepsFileThatCannotBeReplaced(t *testing.T) {
 	}
 	if len(files) != 1 {
 		t.Fatalf("files = %v", files)
+	}
+}
+
+func TestInstalledNameUsesExeSuffixOnWindows(t *testing.T) {
+	want := "ttypal"
+	if runtime.GOOS == "windows" {
+		want = "ttypal.exe"
+	}
+	if got := installedName("ttypal"); got != want {
+		t.Fatalf("installedName = %q, want %q", got, want)
+	}
+}
+
+func TestRemoveLegacyName(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "ttypal")
+	if err := os.WriteFile(legacy, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	removeLegacyName(dir, "ttypal")
+	_, err := os.Stat(legacy)
+	if runtime.GOOS == "windows" {
+		if !os.IsNotExist(err) {
+			t.Fatalf("legacy extensionless copy was not removed: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("non-Windows installs must keep %s: %v", legacy, err)
 	}
 }
 

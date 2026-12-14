@@ -97,8 +97,8 @@ above on Windows.
 The shell finds its core in this order:
 
 1. `TTYPAL_BIN` (explicit override, for development)
-2. the extracted managed copy (`~/.local/share/ttypal/bin/ttypal` and the
-   platform equivalents below) in a release bundle
+2. the extracted managed copy (`~/.local/share/ttypal/bin/ttypal`, or
+   `%LOCALAPPDATA%\ttypal\bin\ttypal.exe` on Windows) in a release bundle
 3. `ttypal` (`ttypal.exe` on Windows) next to the shell binary (unbundled and
    development layouts)
 4. `ttypal` in `PATH`
@@ -124,6 +124,9 @@ Details:
 - The shell always executes the managed copy by absolute path; a failed PATH
   step only costs the terminal shortcut, and is reported in the launcher
   banner instead of failing the launch.
+- Windows installs keep the `.exe` suffix (`ttypal.exe`,
+  `ttypal-launcher.exe`); `os/exec` cannot start an extensionless file. The
+  extensionless copies written by older bundles are removed on launch.
 - A file that cannot be replaced because it is running (Windows) is kept and
   retried on the next launch. An unmanaged `ttypal` already sitting in the PATH
   directory (an older manual copy) is moved aside as `ttypal.bak` and replaced
