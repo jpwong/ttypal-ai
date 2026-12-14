@@ -378,6 +378,8 @@ loopback 判定照常运行。
 | `TestManagerWithoutCore` | 找不到内核时 status/list/start/Console/Ports/Defaults/Connections/Endpoints/Pair 都返回可读错误，窗口不崩 |
 | `TestInstallPayloadsSkipsUnchangedFile` | 内嵌载荷写入为 0755；内容不变时第二次安装不改 mtime |
 | `TestInstallPayloadsKeepsFileThatCannotBeReplaced` | 目标无法替换（模拟运行中的 exe）时保留旧文件并给出警告，不中断启动 |
+| `TestInstalledNameUsesExeSuffixOnWindows` | Windows 上解包名带 `.exe`（`os/exec` 不能启动无扩展名文件），其他平台不带 |
+| `TestRemoveLegacyName` | Windows 启动时删除旧版无扩展名副本；非 Windows 保留原文件 |
 | `TestExposeOnPathLinksIntoWritableDirectory` | 在 PATH 中第一个可写目录建软链并让 `LookPath` 命中；第二次启动不重复建链、不产生警告 |
 | `TestExposeOnPathReplacesUnmanagedFile` | PATH 目录里已有的手工 `ttypal` 被改名为 `.bak` 并换成软链；备份路径以 note 返回，不算 warning |
 | `TestExposeOnPathReportsReadOnlyPATH` | PATH 全部不可写时给出降级警告（root 跳过） |

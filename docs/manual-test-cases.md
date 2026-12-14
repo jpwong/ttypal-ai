@@ -286,6 +286,7 @@ go build -trimpath -o desktop\build\bin\ttypal.exe .\cmd\ttypal
 | D15 | Windows 本地构建 | 按上面的 PowerShell 命令构建并启动 | 主窗口正常打开；start → 控制台标签 → stop → 关闭主窗口退出全流程通过，无残留会话 |
 | D28 | 无控制台窗口 | 在资源管理器双击 `ttypal-desktop.exe`，并执行 start/open/stop | 全程不弹出命令行窗口（包括启动时探测内核、轮询 `ls` 和停止会话） |
 | D29 | 窗口标题跟随标签 | 在 launcher 点 Start session，再切换到其他标签、切回会话标签 | 标题栏立即变为 `<会话名> — ttypal desktop`；launcher 标签显示 `New session — ttypal desktop` |
+| D35 | Windows 解包文件名 | 在已有旧版无扩展名副本的机器上首次启动发布包 | `%LOCALAPPDATA%\ttypal\bin` 中的工具带 `.exe` 后缀；旧的无扩展名副本被清理；窗口不报 “no usable ttypal binary”，状态栏显示内核版本 |
 
 2026-12-09 已在 Windows 11（amd64、Go 1.27.4、WebView2）验证 D15，并顺带跑通
 D03/D05 的 Windows 变体：COM5 @ 115200，`go test ./...` 与 `TestLiveSession`
