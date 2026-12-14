@@ -2,7 +2,10 @@
 
 GitLab (`gitlab.gz.cvte.cn/lubo/system/ttypal`) is the source of truth and the
 only place that publishes releases. The GitHub repository is a manual mirror;
-its workflow only runs the tests.
+its workflow (`.github/workflows/test.yml`) only runs the tests: `go vet` and
+`go test` at the root, then the same pair in `desktop/` with
+`CGO_ENABLED=0` and `-tags purego,gtk3`, because Wails' buildguard rejects a
+cgo-less build without the `purego` tag.
 
 ## Pipeline
 
